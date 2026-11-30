@@ -96,6 +96,7 @@ const STATUS_CHIP = {
   posted: "good", scheduled: "info", simulated: "info", draft: "", sending: "warn", failed: "bad", uncertain: "warn", cancelled: "",
   approved: "good", declined: "", pending: "warn", done: "good", queued: "info",
   monthly: "good", trial: "info", left: "", none: "",
+  paid: "good", refunded: "", needs_review: "warn",
 };
 const chip = (status, label) => h("span", { class: "chip " + (STATUS_CHIP[status] ?? "") }, label || status);
 
@@ -217,6 +218,7 @@ const PAGES = [
   ["joins", "Join requests", pageJoins],
   ["moderation", "Moderation", pageModeration],
   ["automation", "Automations", pageAutomation],
+  ["videocalls", "Video calls", pageVideoCalls],
   ["settings", "Features & settings", pageSettings],
   ["bots", "Bots & channels", pageBots],
   ["analytics", "Analytics", pageAnalytics],
@@ -232,7 +234,7 @@ const NAV = [
   { id: "overview" },
   { group: "publishing", label: "Publishing", children: ["tg-create", "content", "calendar", "media", "tg-paid"] },
   { group: "audience", label: "VIP audience", children: ["subscribers", "joins", "moderation"] },
-  { group: "automation", label: "Automation", children: ["automation", "settings", "bots"] },
+  { group: "automation", label: "Automation", children: ["automation", "videocalls", "settings", "bots"] },
   { id: "analytics" },
   { group: "system", label: "System", children: ["account", "security", "activity"] },
 ];
@@ -843,6 +845,11 @@ async function pageSettings(main) {
     h("div", { class: "banner warn" }, "Safety: this dashboard only sends to Telegram; the live VIP bot stays the only receiver of Telegram updates, and members keep using it exactly as before. Features marked “via live bot” work once the live bot forwards a copy of its updates here (launch approval L8); until then they record nothing."),
     h("section", { class: "card" }, h("h2", {}, "Features"), Object.entries(st.features).map(([name, f]) => h("div", { class: "toggle-row" },
       h("div", {}, h("div", {}, f.description, " ", FULL_BOT_FEATURES.has(name) ? chip("pending", "via live bot") : chip("scheduled", "worker")), h("div", { class: "small muted mono" }, name)), toggle(name, f)))),
+    h("section", { class: "card" }, h("h2", {}, "Automatic post media"),
+      h("div", { class: "toggle-row" },
+        h("div", {}, h("div", {}, "Send media as spoiler"), h("div", { class: "small muted" }, "Photos and videos posted automatically to the public channel, the free group and VIP — including albums — are sent as spoilers. Test posts use this same switch. On unless you turn it off.")),
+        h("button", { class: "switch", role: "switch", "aria-checked": String(st.media_spoiler !== false), "aria-label": "Send media as spoiler",
+          onclick: async () => { const on = st.media_spoiler !== false; if (await act(() => api("/api/settings/media-spoiler", { method: "PUT", body: { enabled: !on } }), on ? "Spoilers off" : "Spoilers on")) route(); } }))),
     h("section", { class: "card", style: null }, h("h2", {}, "Join requests"), policy("public", `Public channel (${st.public_channel})`), policy("vip", "VIP channel")),
     can("paid_media_automation") ? await paidMediaSettings() : null,
     can("backup") ? await backupCard() : null);
@@ -1459,6 +1466,72 @@ async function pageMedia(main) {
             h("div", { class: "row sel-row" }, h("label", { class: "inline" }, pageCheck, "Select current page"), selectAllBtn, clearSel, selCount, bulk)),
           panel, scroller, pager))));
   await Promise.all([refreshStatus(), refreshTree(), loadPage(1)]);
+}
+
+async function pageVideoCalls(main) {
+  const [cfg, book] = await Promise.all([api("/api/videocall"), api("/api/videocall/bookings")]);
+  const t = book.totals || {};
+  const online = h("button", { class: "switch", role: "switch", "aria-checked": String(!!cfg.online), "aria-label": "Online now",
+    onclick: async () => { if (await act(() => api("/api/videocall", { method: "PUT", body: { ...cfg, online: !cfg.online } }), cfg.online ? "Offline" : "Online now")) route(); } });
+  const channel = h("input", { type: "checkbox", checked: !!cfg.promo.channel_enabled });
+  const group = h("input", { type: "checkbox", checked: !!cfg.promo.group_enabled });
+  const time = h("input", { type: "time", value: cfg.promo.time_ist || "21:00", required: true });
+  const text = h("textarea", { maxlength: 1000, required: true, rows: 5 }); text.value = cfg.promo.text || "";
+  const button = h("input", { maxlength: 64, required: true, value: cfg.promo.button_label || "" });
+  const username = h("input", { value: cfg.bot_username || "", placeholder: "ShakhiraVideoCallBot", maxlength: 32 });
+  const presets = h("input", { value: (cfg.presets || []).map((p) => `${p.minutes}=${p.stars}`).join(", "), placeholder: "5=10, 10=20, 30=60" });
+  const min = h("input", { type: "number", min: 1, max: 1440, value: cfg.min_minutes, required: true });
+  const max = h("input", { type: "number", min: 1, max: 1440, value: cfg.max_minutes, required: true });
+  const rate = h("input", { type: "number", min: 1, value: cfg.other_stars_per_minute, required: true });
+  const saveBody = () => ({
+    online: !!cfg.online,
+    bot_username: username.value.trim(),
+    min_minutes: min.value, max_minutes: max.value, other_stars_per_minute: rate.value,
+    presets_text: presets.value,
+    promo: { channel_enabled: channel.checked, group_enabled: group.checked, time_ist: time.value, text: text.value, button_label: button.value },
+  });
+  put(main,
+    head("Video calls", "Paid 1-on-1 calls on @ShakhiraVideoCallBot. The main bot only posts the daily promo."),
+    h("section", { class: "card" }, h("h2", {}, "Online"),
+      h("div", { class: "toggle-row" }, h("div", {}, h("div", {}, cfg.online ? "Online now" : "Offline"), h("div", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open.")), online),
+      h("div", { class: "row" },
+        chip(cfg.vc_bot_configured ? "posted" : "pending", cfg.vc_bot_configured ? "VC bot token set" : "VC_BOT_TOKEN not set"),
+        chip(cfg.webhook_secret_configured ? "posted" : "pending", cfg.webhook_secret_configured ? "Webhook secret set" : "VC_WEBHOOK_SECRET not set"),
+        chip(cfg.admin_chat_configured ? "posted" : "pending", cfg.admin_chat_configured ? "Admin chat set" : "ADMIN_CHAT_ID not set"),
+        chip(cfg.group_configured ? "posted" : "pending", cfg.group_configured ? "Group chat set" : "GROUP_CHAT_ID not set")),
+      h("p", { class: "small muted" }, "Register the video-call bot's webhook after both secrets are set. This does not change the main bot."),
+      h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/videocall/register-webhook", { method: "POST", body: {} }), "Webhook registered")) route(); } }, "Register video-call webhook")),
+    h("form", { class: "card", onsubmit: async (e) => { e.preventDefault(); if (await act(() => api("/api/videocall", { method: "PUT", body: saveBody() }), "Saved")) route(); } },
+      h("h2", {}, "Daily promo"),
+      h("p", { class: "small muted" }, "The main bot posts this once a day, with a button to the video-call bot. Both switches start off."),
+      h("label", { class: "inline field" }, channel, " Post to the public channel"),
+      h("label", { class: "inline field" }, group, " Post to the free group"),
+      field("Time (India)", time, "One post a day at this time."),
+      field("Text", text),
+      field("Button label", button),
+      field("Video-call bot username", username, "Leave blank to use VC_BOT_USERNAME, or ShakhiraVideoCallBot."),
+      h("div", { class: "row" }, h("button", { type: "submit" }, "Save promo"),
+        h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/videocall/test-post", { method: "POST", body: {} }), "Test post sent")) route(); } }, "Send test post now"))),
+    h("form", { class: "card", onsubmit: async (e) => { e.preventDefault(); if (await act(() => api("/api/videocall", { method: "PUT", body: saveBody() }), "Saved")) route(); } },
+      h("h2", {}, "Prices (Telegram Stars)"),
+      field("Presets (minutes=stars)", presets, "Example: 5=10, 10=20, 30=60. A typed number that matches a preset uses that price."),
+      h("div", { class: "grid two" }, field("Shortest Other call (minutes)", min), field("Longest Other call (minutes)", max)),
+      field("Other: Stars per minute", rate, "Used when the number is not one of the presets."),
+      h("button", { type: "submit" }, "Save prices")),
+    h("section", { class: "card" }, h("h2", {}, "Bookings"),
+      h("p", {}, `${t.paid_count || 0} paid · ${t.stars_paid || 0} ⭐ · ${t.minutes_paid || 0} min · ${t.refunded_count || 0} refunded`),
+      table([
+        { label: "When", render: (r) => when(r.created_at) },
+        { label: "Fan", render: (r) => `${r.first_name || "Fan"} ${r.username ? "@" + r.username : ""}`.trim() },
+        { label: "Minutes", key: "minutes" },
+        { label: "Stars", key: "stars" },
+        { label: "Status", render: (r) => chip(r.status, r.status) },
+        { label: "Link", render: (r) => r.link ? h("a", { href: r.link, target: "_blank", rel: "noreferrer" }, r.link) : "—" },
+        { label: "", render: (r) => r.status === "refunded" ? null : h("button", { type: "button", class: "link danger", onclick: async () => {
+          if (!confirm("Refund this Stars payment?")) return;
+          if (await act(() => api(`/api/videocall/bookings/${r.id}/refund`, { method: "POST", body: {} }), "Refunded")) route();
+        } }, "Refund") },
+      ], book.bookings || [], { empty: "No video-call bookings yet" })));
 }
 
 async function pageAutomation(main) {

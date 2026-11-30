@@ -10,6 +10,7 @@ import { handleUpdate, verifyUpdate } from "./updates.js";
 import { FEATURES, JOIN_POLICIES, Ops, OpsError, TARGETS } from "./ops.js";
 import { queueManualAutoPost, readAutopost, runCycle, sendItem, sendQueuedItem } from "./scheduler.js";
 import { SendOnlyTelegram } from "./telegram.js";
+import { bookingSummary, handleVcWebhook, listBookings, loadVcConfig, refundBooking, registerVcWebhook, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, vcClient } from "./videocall.js";
 import { AdminAccount, AuthCheckError, PASSWORD_HASH_KEY, SESSIONS_AFTER_KEY } from "./account.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import BUNDLED_ASSETS from "./assets.generated.js";
@@ -114,6 +115,8 @@ export function loadConfig(env) {
     backupAt: String(env.BACKUP_AT_UTC || "21:40"),
     // One-off extra public auto-post slot "YYYY-MM-DDTHH:MM" (UTC) for a controlled test; empty normally.
     autopostTestSlot: String(env.AUTOPOST_TEST_SLOT_UTC || "").trim(),
+    // Public username of the video-call bot. The token is the secret VC_BOT_TOKEN, never this value.
+    vcBotUsername: String(env.VC_BOT_USERNAME || "ShakhiraVideoCallBot").trim().replace(/^@/, "") || "ShakhiraVideoCallBot",
   };
   // The private R2 media bucket. Not enumerable, so it never appears in JSON or logs.
   Object.defineProperty(cfg, "media", { value: env.MEDIA || null, enumerable: false });
@@ -517,9 +520,15 @@ function routes() {
 
   add("GET", "/api/analytics", async (c) => json(await c.ops.analytics(c.ops.now(), Math.max(1, Math.min(Number(c.url.searchParams.get("days")) || 30, 365)))));
   add("GET", "/api/settings", async (c) => {
-    const [features, ...policies] = await Promise.all([c.ops.features(), ...TARGETS.map((t) => c.ops.joinPolicy(t))]);
+    const [features, spoil, ...policies] = await Promise.all([c.ops.features(), c.ops.getSetting("media:spoiler", "1"), ...TARGETS.map((t) => c.ops.joinPolicy(t))]);
     return json({ features, join_policies: Object.fromEntries(TARGETS.map((t, i) => [t, policies[i]])),
-      join_policy_options: JOIN_POLICIES, public_channel: c.config.publicChannel });
+      join_policy_options: JOIN_POLICIES, public_channel: c.config.publicChannel, media_spoiler: spoil !== "0" });
+  });
+  add("PUT", "/api/settings/media-spoiler", async (c) => {
+    const enabled = !!(await body(c.request)).enabled;
+    await c.ops.setSetting("media:spoiler", enabled ? "1" : "0");
+    await c.ops.audit(c.actor, "media_spoiler", enabled ? "on" : "off");
+    return json({ enabled });
   });
   add("PUT", "/api/settings/features/(\\w+)", async (c, m) => {
     if (!(m[1] in FEATURES)) return err("Unknown feature", 404);
@@ -533,6 +542,29 @@ function routes() {
   add("GET", "/api/audit", async (c) => json(await c.ops.auditEntries()));
   add("GET", "/api/settings/paid-media", async (c) => json(await c.ops.paidMediaConfig()));
   add("PUT", "/api/settings/paid-media", async (c) => json(await c.ops.setPaidMediaConfig(await body(c.request), c.actor)));
+
+  add("GET", "/api/videocall", async (c) => {
+    const cfg = await loadVcConfig(c.ops, c.config);
+    return json({ ...cfg, vc_bot_configured: !!c.env.VC_BOT_TOKEN, webhook_secret_configured: !!c.env.VC_WEBHOOK_SECRET,
+      admin_chat_configured: !!c.config.adminChatId, group_configured: !!c.config.groupChatId });
+  });
+  add("PUT", "/api/videocall", async (c) => json(await saveVcConfig(c.ops, await body(c.request), c.actor, c.config)));
+  add("POST", "/api/videocall/test-post", async (c) => {
+    const tg = new SendOnlyTelegram({ token: c.env.BOT_TOKEN, previewChatId: c.config.previewChatId, requirePreview: c.config.requirePreview });
+    const results = await sendVcTestPromo(tg, c.ops, c.config);
+    await c.ops.audit(c.actor, "vc_promo_test", JSON.stringify(results));
+    return json({ results });
+  });
+  add("POST", "/api/videocall/register-webhook", async (c) => {
+    const out = await registerVcWebhook(c.env, c.request.url);
+    await c.ops.audit(c.actor, "vc_webhook", "registered");
+    return json(out);
+  });
+  add("GET", "/api/videocall/bookings", async (c) => json({ totals: await bookingSummary(c.ops), bookings: await listBookings(c.ops) }));
+  add("POST", "/api/videocall/bookings/(\\d+)/refund", async (c, m) => {
+    if (!c.env.VC_BOT_TOKEN) throw new OpsError("VC_BOT_TOKEN is not set");
+    return json(await refundBooking(c.ops, vcClient(c.env), m[1], c.actor));
+  });
 
   return r;
 }
@@ -603,6 +635,7 @@ export async function runScheduled(env, now = Math.floor(Date.now() / 1000), fet
     return token ? new SendOnlyTelegram({ token, previewChatId: config.previewChatId, requirePreview: config.requirePreview, fetchImpl }) : null;
   };
   const summary = await runCycle(tg, ops, config, now, makeAlert(tg, ops, config, now), { liveDb: env.LIVE_DB || null, bots, tgForBot, bucket: env.MEDIA || null });
+  if (!summary.paused) summary.vc_promo = await sendDailyVcPromo(tg, ops, config, now);
   return { mode, summary, simulated: tg.simulated.length };
 }
 
@@ -633,10 +666,20 @@ export function serveStatic(request, env) {
   });
 }
 
+export async function receiveVcWebhook(request, env, now = Math.floor(Date.now() / 1000)) {
+  let db;
+  try { db = getDB(env); } catch (e) { return err("Dashboard is not configured: " + e.message, 503); }
+  const ops = new Ops(db, () => now);
+  // Dashboard Settings can store the staging preview chat when PREVIEW_CHAT_ID is unset.
+  env = await effectiveEnv(env, ops);
+  return handleVcWebhook({ request, env, ops, config: loadConfig(env), now });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/internal/update" && request.method === "POST") return withHeaders(await receiveForwardedUpdate(request, env), true);
+    if (url.pathname === "/api/vcbot/webhook" && request.method === "POST") return withHeaders(await receiveVcWebhook(request, env), true);
     const isApi = url.pathname.startsWith("/api/");
     const response = isApi ? await handleApi(request, env) : await serveStatic(request, env);
     return withHeaders(response, isApi);

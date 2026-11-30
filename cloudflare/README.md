@@ -10,7 +10,7 @@ shared with the Python version (`dashboard/static`).
 
 | Risk | Protection |
 |---|---|
-| Taking over the live bot's updates | The Telegram client only allows send-type methods. `getUpdates`, `setWebhook`, `deleteWebhook`, `getWebhookInfo` and `logOut` are impossible (`src/telegram.js`). |
+| Taking over the live bot's updates | The main Telegram client only allows send-type methods. `getUpdates`, `setWebhook`, `deleteWebhook` and `logOut` stay impossible for `BOT_TOKEN` (`src/telegram.js`). The separate video-call bot (`VC_BOT_TOKEN`) is the only client that may call `setWebhook`, and only for itself. |
 | Posting to the real channels from staging | `REQUIRE_PREVIEW = "true"`. No `BOT_TOKEN` → every send is **simulated** (nothing reaches Telegram). `BOT_TOKEN` and `PREVIEW_CHAT_ID` → only that private chat. `BOT_TOKEN` without `PREVIEW_CHAT_ID` → **locked** (nothing sent). The client also refuses any other chat. |
 | Contacting members | In staging, admin actions (DMs, removals, approvals) and reminders never run. |
 | Double posting with GitHub Actions | This Worker never posts Cloudinary media. The 5 AM / 10 PM IST auto-posts and smart rotation stay entirely in GitHub Actions; the calendar only *shows* those slots. Each scheduled item is claimed atomically in D1 before it is sent, and never re-sent after an uncertain result. |

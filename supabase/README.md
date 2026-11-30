@@ -32,7 +32,7 @@ live bot D1 shakhira-vip ──(after approval L4: read-only member sync)──�
 - Failed sign-ins are rate-limited: 5 per address and 20 overall per 15 minutes.
 
 ### Migrations
-Apply in order: `0001` (schema), `0002` (least-privilege gateway), `0003` (live sync and forwarded updates). Both projects are at `0003`.
+Apply in order. `0007_video_calls.sql` adds `vc_bookings` and `vc_sessions` for paid video calls. Prices and switches stay in `settings` (no KV). Apply `0007` on both shakhira-staging and shakhira-prod before using the video-call bot. `restore-backup.mjs` resets the `vc_bookings` id sequence after a restore so the next payment does not collide with a restored id.
 
 ## Settings (names only; values live in Vercel, Cloudflare and Supabase, never in git)
 
