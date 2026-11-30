@@ -48,6 +48,8 @@ VIP_CHANNEL_ID = ""
 # Free Telegram group (supergroup id, -100…). Leave empty until rollout: group posting then does nothing.
 GROUP_CHAT_ID = ""
 BOT_USERNAME = "ShakhiraVIPBot"
+# Public username of the separate video-call bot. The token is the secret VC_BOT_TOKEN.
+VC_BOT_USERNAME = "ShakhiraVideoCallBot"
 # UTC times of the GitHub Actions poster (5 AM and 10 PM IST), shown in the calendar only.
 POST_SLOTS_UTC = "16:30,23:30"
 # Same architecture as production: this Worker serves the dashboard and runs the cron itself, on the staging
@@ -61,6 +63,8 @@ AUTH_MODE = "supabase"
 #   SUPABASE_SECRET_KEY      staging project's secret key (server only)
 #   UPDATE_SECRET            signs updates forwarded by the live bot (only after approval D2)
 #   BOT_TOKEN                optional; leave unset in staging to simulate all sends
+#   VC_BOT_TOKEN             token of @ShakhiraVideoCallBot only (never the main bot token)
+#   VC_WEBHOOK_SECRET        random 16–256 characters; Telegram sends it as X-Telegram-Bot-Api-Secret-Token
 
 # Workers Logs (included in the free plan): cron runs and errors are visible in the Cloudflare dashboard.
 # Smart Placement (free): runs the Worker near its database (Supabase, Mumbai) instead of near each visitor.

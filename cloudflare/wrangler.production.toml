@@ -47,6 +47,8 @@ GROUP_CHAT_ID = ""
 DISCUSSION_GROUP_ID = ""
 ADMIN_CHAT_ID = ""
 BOT_USERNAME = "ShakhiraVIPBot"
+# Public username of the separate video-call bot. The token is the secret VC_BOT_TOKEN.
+VC_BOT_USERNAME = "ShakhiraVideoCallBot"
 POST_SLOTS_UTC = "16:30,23:30"
 SUPABASE_URL = "https://ttdvmdunxhftcbrpmxqu.supabase.co"
 AUTH_MODE = "supabase"
@@ -57,6 +59,8 @@ AUTH_MODE = "supabase"
 #   DASHBOARD_SECRET     48+ random characters (rotating it signs everyone out)
 #   UPDATE_SECRET        shared with the live bot for forwarded updates (approval D2)
 #   BOT_TOKEN            set by you at launch (approval B2)
+#   VC_BOT_TOKEN         token of @ShakhiraVideoCallBot only (never the main bot token)
+#   VC_WEBHOOK_SECRET    random 16–256 characters; Telegram sends it as X-Telegram-Bot-Api-Secret-Token
 #   CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET  read-only media library (A3)
 
 # Smart Placement (free): runs the Worker near its database (Supabase, Mumbai) instead of near each visitor.

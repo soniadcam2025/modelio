@@ -1,14 +1,21 @@
 // Send-only Telegram client for the staging/automation Worker.
 //
 // Safety:
-// - Only the methods below can be called. getUpdates, setWebhook and deleteWebhook are impossible,
-//   so this Worker can never take updates away from the live bot (which uses a webhook).
+// - On this client, only the methods below can be called. getUpdates, setWebhook and deleteWebhook are impossible,
+//   so the main bot token can never take updates away from the live bot (which uses a webhook).
+//   VideoCallTelegram (below) is a separate allow-list and is only ever given VC_BOT_TOKEN.
 // - In staging (REQUIRE_PREVIEW) every message must go to PREVIEW_CHAT_ID; anything else is refused.
 // - Without BOT_TOKEN nothing is sent at all: calls are simulated and recorded.
 
 export const ALLOWED_METHODS = new Set([
-  "sendMessage", "sendPhoto", "sendVideo", "sendAnimation", "sendPoll", "stopPoll", "sendPaidMedia", "deleteMessage",
+  "sendMessage", "sendPhoto", "sendVideo", "sendAnimation", "sendMediaGroup", "sendPoll", "stopPoll", "sendPaidMedia", "deleteMessage",
   "approveChatJoinRequest", "declineChatJoinRequest", "banChatMember", "unbanChatMember", "getChatMember", "restrictChatMember",
+]);
+
+// The separate video-call bot only. Never used with the main channel bot's token.
+// setWebhook here cannot touch the live bot, because this client is constructed with VC_BOT_TOKEN.
+export const VC_METHODS = new Set([
+  "sendMessage", "sendInvoice", "answerPreCheckoutQuery", "answerCallbackQuery", "refundStarPayment", "setWebhook",
 ]);
 
 export class TelegramError extends Error {
@@ -32,6 +39,7 @@ export class SendOnlyTelegram {
     this.requirePreview = requirePreview;
     this.fetch = (...args) => fetchImpl(...args); // never call fetch as a method: Workers throws "Illegal invocation"
     this.simulated = [];
+    this.allowed = ALLOWED_METHODS;
   }
 
   get simulating() {
@@ -49,7 +57,7 @@ export class SendOnlyTelegram {
   }
 
   async #request(method, params, file) {
-    if (!ALLOWED_METHODS.has(method)) throw new Error(`Telegram method ${method} is not allowed for this Worker`);
+    if (!this.allowed.has(method)) throw new Error(`Telegram method ${method} is not allowed for this Worker`);
     if (this.requirePreview && !READ_ONLY_METHODS.has(method)) {
       if (!this.previewChatId && !this.simulating) throw new Error("Staging lock: PREVIEW_CHAT_ID is required to send anything");
       const chatBound = method.startsWith("send") || method === "deleteMessage" || method === "stopPoll";
@@ -91,5 +99,15 @@ export class SendOnlyTelegram {
     if (code === 429) throw new TelegramError(`${method}: rate limited`, { code, retryAfter: body?.parameters?.retry_after || 30 });
     if (response.status >= 500 || !body) throw new TelegramError(`${method}: ${description}`, { code, uncertain: true });
     throw new TelegramError(`${method}: ${description}`, { code });
+  }
+}
+
+// Payments and the webhook for @ShakhiraVideoCallBot. The staging chat lock does not apply here:
+// the handler refuses every chat except the preview chat while REQUIRE_PREVIEW is on, and this
+// client is only ever given VC_BOT_TOKEN, never the main bot token.
+export class VideoCallTelegram extends SendOnlyTelegram {
+  constructor(opts) {
+    super({ ...opts, requirePreview: false });
+    this.allowed = VC_METHODS;
   }
 }

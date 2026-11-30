@@ -283,6 +283,26 @@ python -m dashboard serve
 python -m shakhira_bot --worker        # in another terminal (or the systemd units in deploy/)
 ```
 
+## Video calls and spoiler media (Cloudflare worker `shakhira-admin`)
+
+The dashboard worker posts to the channel and the free group with the **main** bot. Paid 1-on-1 video calls use a **different** bot, `@ShakhiraVideoCallBot`. Nothing here is deployed by a pull request.
+
+**Secrets** (Cloudflare → Workers → Settings → Variables, `wrangler secret put`; never commit the values):
+
+| Name | What it is |
+|---|---|
+| `VC_BOT_TOKEN` | Token of `@ShakhiraVideoCallBot` only. Not the main bot token. |
+| `VC_WEBHOOK_SECRET` | Random string, 16 to 256 characters. Telegram sends it on `X-Telegram-Bot-Api-Secret-Token`. |
+
+**Plain variable:** `VC_BOT_USERNAME` (default `ShakhiraVideoCallBot`). The worker already uses `BOT_TOKEN` (main bot), `ADMIN_CHAT_ID` and `GROUP_CHAT_ID`.
+
+**Database.** There is no KV namespace. Promo text, prices, the online switch and the spoiler switch are rows in the existing `settings` table. Bookings need a new table:
+
+1. Supabase (this is the live database): run `supabase/migrations/0007_video_calls.sql` in the SQL editor on **shakhira-staging** and **shakhira-prod**.
+2. D1, only if that database is still in use: `npx wrangler d1 migrations apply <database> --remote` so `cloudflare/migrations/0008_video_calls.sql` is applied.
+
+Then deploy the worker (staging first). In the dashboard open **Video calls** and press **Register video-call webhook**. Daily promo and **Online now** stay off until you turn them on. **Send media as spoiler** (Features & settings) is on until you turn it off.
+
 ## Tests
 
 ```bash
