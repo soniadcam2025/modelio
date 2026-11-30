@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { hashPassword } from "../src/auth.js";
 import worker, { runScheduled } from "../src/index.js";
 import { Ops } from "../src/ops.js";
-import { cleanFolder, cleanKey, DEFAULT_FOLDERS } from "../src/r2media.js";
-import { queueR2AutoPosts, sendItem } from "../src/scheduler.js";
+import { cleanFolder, cleanKey, DEFAULT_FOLDERS, zoneAllowed } from "../src/r2media.js";
+import { queueR2AutoPosts, sendItem, targetChat } from "../src/scheduler.js";
 import { SendOnlyTelegram } from "../src/telegram.js";
 import { makeD1 } from "./d1shim.mjs";
 import { HEIC, JPEG, makeR2, MP4 } from "./r2shim.mjs";
@@ -316,4 +316,96 @@ test("autopost: outside a slot the report says what it waits for; a one-off test
   assert.deepEqual(await queueR2AutoPosts(ops, at + 120, e.MEDIA, slots, undefined, r3, "2026-11-25T07:00"), [], "the test slot posts once");
   assert.match(r3.public, /already handled/);
   assert.deepEqual(await queueR2AutoPosts(ops, at + 3 * 3600, e.MEDIA, slots, undefined, {}, "2026-11-25T07:00"), [], "expired test slot does nothing");
+});
+
+test("the free group never uses VIP or paid media, and does nothing without GROUP_CHAT_ID", async () => {
+  assert.equal(zoneAllowed("group/auto-post/a.jpg", { target: "group", kind: "photo" }), true);
+  assert.equal(zoneAllowed("public/photos/a.jpg", { target: "group", kind: "photo" }), true);
+  for (const key of ["vip/photos/a.jpg", "paid-media/photos/a.jpg", "drafts/a.jpg", "archive/a.jpg", "campaigns/a.jpg"])
+    assert.equal(zoneAllowed(key, { target: "group", kind: "photo" }), false, key);
+  assert.equal(zoneAllowed("paid-media/photos/a.jpg", { target: "group", kind: "paid_media" }), false);
+  assert.equal(zoneAllowed("paid-media/photos/a.jpg", { target: "vip", kind: "paid_media" }), true);
+  const cfg = { publicChannel: "@yourshakhira", vipChannelId: "-100777", groupChatId: "-100555" };
+  assert.equal(targetChat(cfg, "group"), "-100555");
+  assert.equal(targetChat({ ...cfg, groupChatId: null }, "group"), null);
+  assert.equal(targetChat({ ...cfg, groupChatId: "" }, "public"), "@yourshakhira");
+  assert.equal(targetChat(cfg, "vip"), "-100777");
+
+  const e = env(); const s = await login(e);
+  await up(e, s, "group/auto-post", "g.jpg", JPEG());
+  await up(e, s, "public/photos", "pub.jpg", JPEG());
+  await up(e, s, "vip/photos", "secret.jpg", JPEG());
+  await up(e, s, "paid-media/photos", "paid.jpg", JPEG());
+  const mk = (b) => call(e, s, "/api/content", "POST", { text: "x", ...b });
+  assert.equal((await mk({ kind: "photo", target: "group", media_url: "r2:vip/photos/secret.jpg" })).status, 400);
+  assert.equal((await mk({ kind: "photo", target: "group", media_url: "r2:paid-media/photos/paid.jpg" })).status, 400);
+  assert.equal((await mk({ kind: "paid_media", target: "group", star_count: 5, media_url: "r2:paid-media/photos/paid.jpg" })).status, 400);
+  assert.equal((await mk({ kind: "photo", target: "group", media_url: "r2:drafts/nope.jpg" })).status, 400);
+  assert.equal((await mk({ kind: "photo", target: "group", media_url: "r2:public/photos/pub.jpg" })).status, 200);
+  assert.equal((await mk({ kind: "photo", target: "group", media_url: "r2:group/auto-post/g.jpg" })).status, 200);
+  assert.equal((await call(e, s, "/api/media/sources", "PUT", { sources: { group_auto: "vip/auto-post" } })).status, 400);
+  assert.equal((await call(e, s, "/api/media/sources", "PUT", { sources: { group_auto: "paid-media" } })).status, 400);
+  assert.equal((await call(e, s, "/api/media/sources", "PUT", { sources: { group_photos: "public/photos" } })).status, 200);
+
+  const ops = new Ops(e.DB, () => now);
+  let now = Date.UTC(2026, 10, 23, 16, 31) / 1000;
+  await e.MEDIA.put("vip/auto-post/vip.jpg", JPEG(), { httpMetadata: { contentType: "image/jpeg" } });
+  await e.MEDIA.put("paid-media/photos/p2.jpg", JPEG(), { httpMetadata: { contentType: "image/jpeg" } });
+  await ops.setSetting("media_sources", JSON.stringify({ group_auto: "vip/auto-post" }));
+  await ops.setSetting("autopost:group", JSON.stringify({ enabled: true }));
+  await ops.setSetting("autopost:public", JSON.stringify({ enabled: false }));
+  const blocked = {};
+  assert.deepEqual(await queueR2AutoPosts(ops, now, e.MEDIA, [[16, 30], [23, 30]], async () => {}, blocked, "", "-100555"), []);
+  assert.match(blocked.group, /no eligible file/);
+  const unset = {};
+  await ops.setSetting("media_sources", JSON.stringify({ group_auto: "group/auto-post" }));
+  assert.deepEqual(await queueR2AutoPosts(ops, now, e.MEDIA, [[16, 30], [23, 30]], undefined, unset, "", null), []);
+  assert.match(unset.group, /GROUP_CHAT_ID is not set/);
+  const items = await ops.contentList();
+  assert.ok(items.every((i) => i.target !== "group" || !String(i.media_url).includes("vip") && !String(i.media_url).includes("paid")), "no group post used VIP or paid media");
+
+  await ops.setSetting("autopost:public", JSON.stringify({ enabled: true }));
+  await e.MEDIA.put("public/auto-post/pub.jpg", JPEG(), { httpMetadata: { contentType: "image/jpeg" } });
+  const both = {};
+  const later = now + 86400;
+  const queued = await queueR2AutoPosts(ops, later, e.MEDIA, [[16, 30], [23, 30]], undefined, both, "", "-100555");
+  assert.equal(queued.length, 2, "group posts on the same 5 AM / 10 PM slots as the public channel");
+  const posted = await Promise.all(queued.map((id) => ops.content(id)));
+  const groupPost = posted.find((i) => i.target === "group");
+  const publicPost = posted.find((i) => i.target === "public");
+  assert.equal(groupPost.media_url, "r2:group/auto-post/g.jpg");
+  assert.equal(publicPost.target, "public");
+  assert.ok(!groupPost.media_url.includes("vip") && !groupPost.media_url.includes("paid"));
+
+  const sources = (await call(e, s, "/api/media/sources")).body;
+  assert.equal(sources.autopost.group.enabled, true);
+  assert.equal(sources.autopost.vip.enabled, false);
+  const savedOff = await call(e, s, "/api/media/autopost/group", "PUT", { enabled: false, times_utc: "" });
+  assert.equal(savedOff.body.enabled, false);
+
+  const noId = env(); const s2 = await login(noId);
+  await up(noId, s2, "group/auto-post", "g.jpg", JPEG());
+  const refused = await call(noId, s2, "/api/media/autopost/group/test", "POST", {});
+  assert.equal(refused.status, 400);
+  assert.match(refused.body.error, /GROUP_CHAT_ID/);
+  assert.equal((await new Ops(noId.DB).contentList()).filter((i) => i.target === "group").length, 0);
+
+  const live = env({ GROUP_CHAT_ID: "-100555", REQUIRE_PREVIEW: "false" });
+  const s3 = await login(live);
+  await up(live, s3, "group/auto-post", "g.jpg", JPEG());
+  await live.MEDIA.put("vip/photos/no.jpg", JPEG(), { httpMetadata: { contentType: "image/jpeg" } });
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push(String(url));
+    return realFetch(url, init);
+  };
+  try {
+    const sent = await call(live, s3, "/api/media/autopost/group/test", "POST", {});
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    assert.equal(sent.body.target, "group");
+    assert.equal(sent.body.media_url, "r2:group/auto-post/g.jpg");
+    assert.equal(sent.body.status, "simulated");
+    assert.equal(calls.length, 0, "no bot token means nothing is sent, including not to the public channel");
+  } finally { globalThis.fetch = realFetch; }
 });

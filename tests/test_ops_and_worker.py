@@ -68,6 +68,19 @@ def test_invalid_content_is_rejected_with_a_clear_message(data, message):
         validate_content(data)
 
 
+def test_group_target_never_falls_back_to_a_channel():
+    from telegram.error import TelegramError
+    cfg = make_config()
+    assert scheduler.target_chat(cfg, "public") == "@yourshakhira"
+    assert scheduler.target_chat(cfg, "vip") == CHANNEL_ID
+    with pytest.raises(TelegramError, match="GROUP_CHAT_ID"):
+        scheduler.target_chat(cfg, "group")
+    grouped = make_config(group_chat_id=-100555)
+    assert scheduler.target_chat(grouped, "group") == -100555
+    preview = make_config(preview_chat_id=42)
+    assert scheduler.target_chat(preview, "group") == 42
+
+
 def test_everything_is_off_by_default():
     ops = Storage(":memory:").ops
     assert not any(f["enabled"] for f in ops.features().values())

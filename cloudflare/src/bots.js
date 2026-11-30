@@ -162,7 +162,8 @@ export class BotStore {
     const me = await tgGet(this.fetch, token, "getChatMember", { chat_id: chatId, user_id: Number(b.bot_user_id) });
     if (!["administrator", "creator"].includes(me.status)) throw new OpsError(`@${b.username} is not an admin of ${chat.title || chatId}`);
     if (chat.type === "channel" && me.can_post_messages === false) throw new OpsError(`@${b.username} can't post in ${chat.title || chatId}`);
-    const k = ["public", "vip"].includes(kind) && Number(b.is_primary) ? kind : "channel";
+    const k = ["public", "vip", "group"].includes(kind) && Number(b.is_primary) ? kind : "channel";
+    if (k === "group" && !["group", "supergroup"].includes(chat.type)) throw new OpsError("The free group must be a Telegram group");
     if (k !== "channel" && (await this.ops.one("SELECT id FROM bot_channels WHERE kind = ?", k))) throw new OpsError(`A ${k} channel is already assigned`);
     await this.ops.run("INSERT INTO bot_channels (bot_id, chat_id, title, kind, created_at) VALUES (?, ?, ?, ?, ?)", b.id, chatId, chat.title || chatId, k, this.ops.now());
     await this.audit(actor, "bot_channel_assign", b.id, `${chat.title || chatId} (${k})`);

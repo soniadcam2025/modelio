@@ -35,7 +35,14 @@ VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v", ".webm")
 def target_chat(cfg: Config, target: str):
     if cfg.preview_chat_id is not None:
         return cfg.preview_chat_id  # preview mode: nothing reaches the channels
-    return cfg.vip_channel_id if target == "vip" else cfg.public_channel
+    if target == "vip":
+        return cfg.vip_channel_id
+    if target == "group":
+        # Never fall back to the public or VIP chat. Unset means this post is not sent.
+        if cfg.group_chat_id is None:
+            raise TelegramError("GROUP_CHAT_ID is not set; nothing was posted")
+        return cfg.group_chat_id
+    return cfg.public_channel
 
 
 def _retry_seconds(exc: RetryAfter) -> int:

@@ -45,6 +45,8 @@ REQUIRE_PREVIEW = "true"
 PREVIEW_CHAT_ID = ""
 PUBLIC_CHANNEL = "@yourshakhira"
 VIP_CHANNEL_ID = ""
+# Free Telegram group (supergroup id, -100…). Leave empty until rollout: group posting then does nothing.
+GROUP_CHAT_ID = ""
 BOT_USERNAME = "ShakhiraVIPBot"
 # UTC times of the GitHub Actions poster (5 AM and 10 PM IST), shown in the calendar only.
 POST_SLOTS_UTC = "16:30,23:30"

@@ -127,7 +127,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
 """
 
 CONTENT_KINDS = ("text", "photo", "video", "animation", "poll", "quiz", "promo", "paid_media")
-TARGETS = ("public", "vip")
+TARGETS = ("public", "vip", "group")
 ACTION_KINDS = ("approve_join", "decline_join", "remove_member", "unban_member", "send_dm", "close_poll")
 MODERATION_KINDS = ("word", "link")
 MODERATION_ACTIONS = ("delete", "delete_warn", "delete_mute")
@@ -636,7 +636,9 @@ def validate_content(data: dict) -> dict:
     if kind not in CONTENT_KINDS:
         raise OpsError("Choose a post type")
     if target not in TARGETS:
-        raise OpsError("Choose the public or the VIP channel")
+        raise OpsError("Choose the public or the VIP channel, or the free group")
+    if kind == "paid_media" and target == "group":
+        raise OpsError("The free group can't use paid media")
     media_kinds = ("photo", "video", "animation", "paid_media")
     text_limit = 1024 if kind in media_kinds else 300 if kind in ("poll", "quiz") else 4096
     text = _clean_text(data.get("text"), text_limit, "Text")

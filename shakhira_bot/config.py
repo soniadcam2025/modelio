@@ -35,6 +35,8 @@ class Config:
     bot_token: str
     vip_channel_id: int
     public_channel: str = "@yourshakhira"
+    # Free Telegram supergroup (-100…). Unset means group posting does nothing.
+    group_chat_id: int | None = None
     support_username: str = ""
     monthly_price: int = 499
     trial_price: int = 49
@@ -84,6 +86,18 @@ class Config:
         if not public_channel.startswith("@"):
             public_channel = "@" + public_channel
 
+        raw_free_group = env.get("GROUP_CHAT_ID", "").strip()
+        group_chat_id = None
+        if raw_free_group:
+            try:
+                group_chat_id = int(raw_free_group)
+            except ValueError:
+                raise ConfigError(
+                    f"GROUP_CHAT_ID must be the numeric supergroup ID (starts with -100), got {raw_free_group!r}"
+                ) from None
+            if not str(group_chat_id).startswith("-100"):
+                raise ConfigError("GROUP_CHAT_ID must start with -100 (a supergroup ID).")
+
         support = env.get("SUPPORT_USERNAME", "").strip()
         if support and not support.startswith("@"):
             support = "@" + support
@@ -120,6 +134,7 @@ class Config:
             bot_token=token,
             vip_channel_id=channel_id,
             public_channel=public_channel,
+            group_chat_id=group_chat_id,
             support_username=support,
             monthly_price=_int(env, "VIP_MONTHLY_PRICE", 499),
             trial_price=_int(env, "TRIAL_PRICE", 49),

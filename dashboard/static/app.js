@@ -2,6 +2,7 @@
 // (never innerHTML), so names, captions and messages from Telegram users can't inject markup.
 
 const state = { csrf: null, user: null, badges: {}, caps: null };
+const targetName = (t, short = false) => t === "vip" ? (short ? "VIP" : "VIP channel") : t === "group" ? (short ? "Group" : "Free group") : t === "public" ? (short ? "Public" : "Public channel") : String(t || "").replace("chat:", "");
 const can = (cap) => (state.caps || []).includes(cap);
 const TZ = "Asia/Kolkata";
 const IST_OFFSET_MS = 330 * 60 * 1000;
@@ -362,7 +363,7 @@ async function pageOverview(main) {
         barChart(o.revenue_by_day.map((r) => ({ label: r.day, short: r.day.slice(5), value: r.stars })), { unit: " ⭐", empty: "No payments recorded by this system yet" })),
       h("section", { class: "card" }, h("h2", {}, "Coming up"),
         o.upcoming.length ? h("ul", { class: "list" }, o.upcoming.map((i) => h("li", {},
-          h("div", {}, h("div", { class: "clip" }, i.text || KIND_LABEL[i.kind]), h("div", { class: "small muted" }, `${KIND_LABEL[i.kind]} → ${i.target === "vip" ? "VIP channel" : "public channel"}`)),
+          h("div", {}, h("div", { class: "clip" }, i.text || KIND_LABEL[i.kind]), h("div", { class: "small muted" }, `${KIND_LABEL[i.kind]} → ${targetName(i.target).toLowerCase()}`)),
           h("span", { class: "small" }, when(i.scheduled_at))))) : h("p", { class: "empty" }, "Nothing scheduled"))),
     can("telegram_status") ? telegramCard() : null,
     o.attention.length ? h("section", { class: "card", style: null }, h("h2", {}, "Needs attention"),
@@ -375,16 +376,29 @@ async function pageOverview(main) {
 function telegramCard() {
   const box = h("section", { class: "card" }, h("h2", {}, "Bot & channels"), h("p", { class: "muted small" }, "Checking Telegram…"));
   api("/api/telegram").then((t) => {
-    if (!t.configured) { put(box, h("h2", {}, "Bot & channels"), h("p", { class: "muted" }, "Add the BOT_TOKEN secret to this Worker to see the bot and channel status here (read-only).")); return; }
     const row = (label, value) => h("div", { class: "toggle-row" }, h("div", {}, label), value);
-    const ch = (c, name) => !c ? chip("pending", "not configured") : c.error ? chip("failed", c.error) : h("span", {}, chip("posted", `${c.title}${c.members !== null ? ` · ${num(c.members)} members` : ""}`),
+    const ch = (c) => !c ? chip("pending", "not configured") : c.error ? chip("failed", c.error) : h("span", {}, chip("posted", `${c.title}${c.members !== null ? ` · ${num(c.members)} members` : ""}`),
       h("span", { class: "small muted" }, ` reactions: ${c.reactions === "all" ? "all emoji" : Array.isArray(c.reactions) ? (c.reactions.length ? c.reactions.join(" ") : "off") : "—"}`));
+    const groupAuto = row("Free group automatic posts", h("span", {},
+      h("button", { class: "switch", role: "switch", "aria-checked": String(!!t.autopost_group?.enabled), "aria-label": "Free group automatic posts",
+        onclick: async () => {
+          const g = t.autopost_group || { enabled: false, times_utc: [] };
+          if (await act(() => api("/api/media/autopost/group", { method: "PUT", body: { enabled: !g.enabled, times_utc: (g.times_utc || []).join(", ") } }), g.enabled ? "Group autopost off" : "Group autopost on")) route();
+        } }),
+      t.autopost_group?.configured ? null : chip("pending", "GROUP_CHAT_ID not set"),
+      h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/media/autopost/group/test", { method: "POST", body: {} }), "Test post sent")) route(); } }, "Send test post")));
+    if (!t.configured) {
+      put(box, h("h2", {}, "Bot & channels"),
+        h("p", { class: "muted" }, "Add the BOT_TOKEN secret to this Worker to see the bot and channel status here (read-only)."),
+        row("Free group", ch(t.channels?.group)), groupAuto);
+      return;
+    }
     const w = t.webhook || {};
     put(box, h("h2", {}, "Bot & channels"),
       row("Bot", t.bot.error ? chip("failed", t.bot.error) : chip("posted", `@${t.bot.username}`)),
       row("Webhook (live bot)", w.error ? chip("failed", w.error) : chip(w.set && !w.last_error ? "posted" : "failed",
         w.set ? `${w.last_error ? "error: " + w.last_error : "receiving"} · ${num(w.pending_updates)} waiting` : "not set")),
-      row("Public channel", ch(t.channels.public)), row("VIP channel", ch(t.channels.vip)));
+      row("Public channel", ch(t.channels.public)), row("VIP channel", ch(t.channels.vip)), row("Free group", ch(t.channels.group)), groupAuto);
   }).catch((e) => put(box, h("h2", {}, "Bot & channels"), h("p", { class: "muted" }, e.message)));
   return box;
 }
@@ -402,7 +416,7 @@ async function pageContent(main) {
     h("section", { class: "card" }, tabs, table([
       { label: "When", render: (i) => when(i.posted_at || i.scheduled_at) },
       { label: "Type", render: (i) => h("span", {}, KIND_LABEL[i.kind], i.repeat_json ? " 🔁" : "", Number(i.protect_content) ? " 🔒" : "") },
-      { label: "Channel", render: (i) => (i.target === "vip" ? "VIP" : i.target === "public" ? "Public" : String(i.target).replace("chat:", "")) },
+      { label: "Channel", render: (i) => targetName(i.target, true) },
       { label: "Content", render: (i) => h("div", { class: "clip" }, i.text || (i.use_caption_library ? "(caption from library)" : "—")) },
       { label: "Status", render: (i) => h("div", {}, chip(i.status), i.last_error ? h("div", { class: "small muted" }, i.last_error) : null) },
       { label: "", render: (i) => rowActions(i) },
@@ -443,7 +457,7 @@ function schedulePrompt(i) {
 function editor(item, preset = {}) {
   const v = item || { kind: "text", target: "public", options: ["", ""], ...preset };
   const kind = h("select", {}, Object.entries(KIND_LABEL).map(([k, l]) => h("option", { value: k, selected: k === v.kind }, l)));
-  const target = h("select", {}, h("option", { value: "public", selected: v.target === "public" }, "Public channel"), h("option", { value: "vip", selected: v.target === "vip" }, "VIP channel"));
+  const target = h("select", {}, h("option", { value: "public", selected: v.target === "public" }, "Public channel"), h("option", { value: "group", selected: v.target === "group" }, "Free group"), h("option", { value: "vip", selected: v.target === "vip" }, "VIP channel"));
   // Other connected bots' own channels ("<bot id>|chat:<chat id>"); each bot can only post to its assigned channels.
   if (can("bots")) api("/api/bots").then(({ bots }) => {
     for (const b of bots.filter((x) => !x.is_primary && x.status === "active")) for (const ch of b.channels) {
@@ -458,13 +472,15 @@ function editor(item, preset = {}) {
   // Removing the attachment only detaches it; the stored file stays in the Media library.
   const attachBox = h("div", { class: "attach" });
   const uploadStatus = h("div", { class: "upload-queue" });
-  const curTarget = () => target.value.split("|").pop() === "vip" ? "vip" : "public";
+  const curTarget = () => { const t = target.value.split("|").pop(); return t === "vip" || t === "group" ? t : "public"; };
   const attachProblem = () => {
     const ref = mediaUrl.value;
     if (!ref || !ref.startsWith("r2:")) return null;
     const key = ref.slice(3), k = kind.value;
     if (!allowedFor(key, { kind: k, target: curTarget() }))
-      return k === "paid_media" ? "Paid media must come from a paid-media folder. Choose or upload it again." : "This file is in a VIP or paid-media folder and can't be used for this channel. Choose another file or move it first.";
+      return k === "paid_media" ? "Paid media must come from a paid-media folder. Choose or upload it again."
+        : curTarget() === "group" ? "The free group can only use files from the group or public folders. Choose another file or move it first."
+        : "This file is in a VIP or paid-media folder and can't be used for this channel. Choose another file or move it first.";
     const video = isVideoRef(key), gif = /\.gif$/i.test(key);
     if (k === "photo" && (video || gif)) return "This is a video/GIF; choose a photo or change the post type.";
     if (k === "video" && !video) return "This is a photo; choose a video or change the post type.";
@@ -702,7 +718,7 @@ async function pageCalendar(main) {
   const place = (ts, el) => { const d = Math.floor((ts - start) / 86400); if (d >= 0 && d < 7) days[d].items.push([ts, el]); };
   data.poster_slots.forEach((sl) => place(sl.at, h("div", { class: "cal-item auto", title: sl.label }, h("div", { class: "t" }, fmtTime.format(new Date(sl.at * 1000))), "Automatic post")));
   data.items.forEach((i) => { const ts = i.posted_at || i.scheduled_at; if (ts) place(ts, h("div", { class: "cal-item", onclick: () => (["draft", "scheduled", "failed"].includes(i.status) ? editor(i) : null) },
-    h("div", { class: "t" }, fmtTime.format(new Date(ts * 1000)), " ", chip(i.status)), h("div", { class: "clip" }, `${KIND_LABEL[i.kind]} · ${i.target === "vip" ? "VIP" : "Public"} · ${i.text || ""}`))); });
+    h("div", { class: "t" }, fmtTime.format(new Date(ts * 1000)), " ", chip(i.status)), h("div", { class: "clip" }, `${KIND_LABEL[i.kind]} · ${targetName(i.target, true)} · ${i.text || ""}`))); });
   const todayIdx = Math.floor((Date.now() / 1000 - start) / 86400);
   put(main, 
     head("Calendar", "India time. Grey items are the automatic 5 AM / 10 PM posts.",
@@ -1014,8 +1030,9 @@ async function uploadFolderFor(kind, target, file) {
   try { src = (await api("/api/media/sources")).sources; } catch { /* defaults below */ }
   const video = file.type.startsWith("video/") || file.type === "image/gif";
   if (kind === "paid_media") return `${src.paid_media || "paid-media"}/${video ? "videos" : "photos"}`.replace(/\/(photos|videos)\/(photos|videos)$/, "/$1");
-  const t = String(target).split("|").pop() === "vip" ? "vip" : "public";
-  if (file.type === "image/gif" && t === "public") return "public/gifs";
+  const raw = String(target).split("|").pop();
+  const t = raw === "vip" || raw === "group" ? raw : "public";
+  if (file.type === "image/gif" && t !== "vip") return `${t}/gifs`;
   return src[`${t}_${video ? "videos" : "photos"}`] || `${t}/${video ? "videos" : "photos"}`;
 }
 
@@ -1150,6 +1167,7 @@ function thumbEl(m) {
 
 function allowedFor(key, { kind, target }) {
   const top = String(key).split("/")[0];
+  if (target === "group") return kind !== "paid_media" && (top === "group" || top === "public");
   if (kind === "paid_media") return top === "paid-media";
   if (top === "paid-media") return false;
   if (target === "public" && top === "vip") return false;
@@ -1166,7 +1184,7 @@ async function pickMedia(onPick, ctx = { kind: "photo", target: "public" }) {
     h("div", { class: "thumb" }, thumbEl(m), m.kind === "video" ? h("span", { class: "badge" }, "▶") : null),
     h("div", { class: "meta" }, h("span", { class: "clip" }, m.original_name || m.name), h("span", { class: "muted small" }, m.folder)))));
   put(box, h("div", { class: "row spread" }, h("h3", {}, "Choose from the media library"), h("button", { type: "button", onclick: () => box.remove() }, "Close")),
-    h("p", { class: "small muted" }, ctx.kind === "paid_media" ? "Only the paid-media folders are shown." : ctx.target === "public" ? "VIP and paid-media files are hidden for the public channel." : "Paid-media files are hidden here."),
+    h("p", { class: "small muted" }, ctx.kind === "paid_media" ? "Only the paid-media folders are shown." : ctx.target === "group" ? "Only group and public files are shown. VIP and paid media stay hidden." : ctx.target === "public" ? "VIP and paid-media files are hidden for the public channel." : "Paid-media files are hidden here."),
     usable.length ? grid : h("p", { class: "muted" }, "No matching files yet. Upload one first."));
   box.classList.add("picker-modal");
   (document.querySelector(".composer") || document.querySelector(".drawer"))?.append(box);
@@ -1351,7 +1369,7 @@ async function pageMedia(main) {
 
   const tile = (m) => {
     const cb = h("input", { type: "checkbox", checked: selected.has(m.key), "aria-label": `Select ${m.name}`, onchange: (e) => { e.target.checked ? selected.add(m.key) : selected.delete(m.key); syncSel(); } });
-    const ctx = { kind: m.kind === "video" ? "video" : m.kind === "gif" ? "animation" : "photo", target: m.key.startsWith("vip/") ? "vip" : "public" };
+    const ctx = { kind: m.kind === "video" ? "video" : m.kind === "gif" ? "animation" : "photo", target: m.key.startsWith("vip/") ? "vip" : m.key.startsWith("group/") ? "group" : "public" };
     const paid = m.key.startsWith("paid-media/");
     return h("div", { class: "media-tile" },
       h("label", { class: "tile-check" }, cb),
@@ -1478,7 +1496,9 @@ async function mediaSourcesCard() {
   try { [d, folders] = await Promise.all([api("/api/media/sources"), api("/api/media/folders")]); }
   catch (e) { return h("section", { class: "card" }, h("h2", {}, "Media sources"), h("p", { class: "muted" }, e.message)); }
   const sel = {};
-  const allowed = (k, f) => (k === "paid_media" ? f.startsWith("paid-media") : !f.startsWith("paid-media") && !(k.startsWith("public_") && f.startsWith("vip")));
+  const allowed = (k, f) => (k === "paid_media" ? f.startsWith("paid-media")
+    : k.startsWith("group_") ? f.startsWith("group") || f.startsWith("public")
+    : !f.startsWith("paid-media") && !(k.startsWith("public_") && f.startsWith("vip")));
   const rows = Object.entries(d.labels).map(([k, label]) => {
     sel[k] = h("select", {}, folders.filter((f) => allowed(k, f.path)).map((f) => h("option", { value: f.path, selected: f.path === d.sources[k] }, f.path)));
     return field(label, sel[k]);
@@ -1486,21 +1506,27 @@ async function mediaSourcesCard() {
   const toIst = (t) => { const [hh, mm] = t.split(":").map(Number); const m = (hh * 60 + mm + 330) % 1440; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
   const auto = (t, label) => {
     const c = d.autopost[t] || {};
-    const times = h("input", { value: (c.times_utc || []).join(", "), placeholder: t === "public" ? "default 16:30, 23:30 (5 AM / 10 PM IST)" : "e.g. 14:30 (UTC)" });
+    const times = h("input", { value: (c.times_utc || []).join(", "), placeholder: t === "vip" ? "e.g. 14:30 (UTC)" : "default 16:30, 23:30 (5 AM / 10 PM IST)" });
     const on = h("input", { type: "checkbox", checked: !!c.enabled });
+    const blurb = t === "public"
+      ? "On by default once “Automatic posts from R2” is switched on in Features & settings. New files first, then the file posted longest ago after a 30-day cooldown. One post per time slot."
+      : t === "group"
+        ? "Off until you switch it on. Uses the same 5 AM and 10 PM IST slots as the public channel when the times box is empty. Only group and public files are used — never VIP or paid media. Needs “Automatic posts from R2” as well."
+        : "Needs this switch and “Automatic posts from R2” in Features & settings. New files first, then the longest-ago file after a 30-day cooldown. One post per time slot.";
     return h("form", { class: "card inner", onsubmit: async (e) => { e.preventDefault();
       if (await act(() => api(`/api/media/autopost/${t}`, { method: "PUT", body: { enabled: on.checked, times_utc: times.value } }), "Saved")) route(); } },
       h("h3", {}, label), h("label", { class: "inline field" }, on, `Post automatically from ${d.sources[`${t}_auto`]}`),
       field("Times (UTC, comma-separated)", times, c.times_utc?.length ? `India time: ${c.times_utc.map(toIst).join(", ")}` : "Empty = the same 5 AM / 10 PM IST slots as before."),
-      h("p", { class: "small muted" }, t === "public" ? "On by default once “Automatic posts from R2” is switched on in Features & settings. New files first, then the file posted longest ago after a 30-day cooldown. One post per time slot." : "Needs this switch and “Automatic posts from R2” in Features & settings. New files first, then the longest-ago file after a 30-day cooldown. One post per time slot."),
-      h("button", { type: "submit" }, "Save"));
+      h("p", { class: "small muted" }, blurb),
+      h("div", { class: "row" }, h("button", { type: "submit" }, "Save"),
+        t === "group" ? h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/media/autopost/group/test", { method: "POST", body: {} }), "Test post sent")) route(); } }, "Send test post") : null));
   };
   return h("section", { class: "card" }, h("h2", {}, "Media sources"),
-    h("p", { class: "small muted" }, "Which private folder each channel and workflow uses. Public workflows can never use VIP or paid-media folders; paid media only uses paid-media folders. Newly uploaded files are never posted unless the matching automation is on."),
+    h("p", { class: "small muted" }, "Which private folder each channel and workflow uses. Public workflows can never use VIP or paid-media folders; the free group only uses group and public folders; paid media only uses paid-media folders. Newly uploaded files are never posted unless the matching automation is on."),
     h("form", { onsubmit: async (e) => { e.preventDefault();
       if (await act(() => api("/api/media/sources", { method: "PUT", body: { sources: Object.fromEntries(Object.entries(sel).map(([k, el]) => [k, el.value])) } }), "Saved")) route(); } },
       h("div", { class: "grid two" }, rows), h("button", { class: "primary", type: "submit" }, "Save folders")),
-    h("div", { class: "grid two" }, auto("public", "Public channel automatic posts"), auto("vip", "VIP channel automatic posts")));
+    h("div", { class: "grid two" }, auto("public", "Public channel automatic posts"), auto("group", "Free group automatic posts"), auto("vip", "VIP channel automatic posts")));
 }
 
 // ---------- Admin account (single admin, the deployment's own sign-in) ----------
@@ -1595,7 +1621,7 @@ async function pagePaidMedia(main) {
     h("div", { class: "banner warn" }, "Paid media is locked by the bot's permission guard until you approve it in Bots & channels → Manage. Stars go to the channel's balance."),
     h("section", { class: "card" }, table([
       { label: "When", render: (i) => when(i.posted_at || i.scheduled_at) },
-      { label: "Channel", render: (i) => (i.target === "vip" ? "VIP" : "Public") },
+      { label: "Channel", render: (i) => targetName(i.target, true) },
       { label: "Price", render: (i) => (i.star_count ? `${num(i.star_count)} ⭐` : "—") },
       { label: "Caption", render: (i) => h("div", { class: "clip" }, i.text || "—") },
       { label: "Status", render: (i) => chip(i.status) }, { label: "", render: (i) => rowActions(i) },

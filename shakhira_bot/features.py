@@ -35,6 +35,8 @@ def _deps(context) -> tuple[Config, Storage, AdminAlerts]:
 def channel_target(cfg: Config, chat) -> str | None:
     if chat.id == cfg.vip_channel_id:
         return "vip"
+    if cfg.group_chat_id is not None and chat.id == cfg.group_chat_id:
+        return "group"
     username = (getattr(chat, "username", None) or "").lower()
     if username and username == cfg.public_channel.lstrip("@").lower():
         return "public"

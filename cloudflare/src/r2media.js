@@ -7,6 +7,7 @@
 import { OpsError } from "./ops.js";
 
 export const DEFAULT_FOLDERS = ["public", "public/photos", "public/videos", "public/gifs", "public/auto-post",
+  "group", "group/photos", "group/videos", "group/gifs", "group/auto-post",
   "vip", "vip/photos", "vip/videos", "vip/auto-post", "paid-media", "paid-media/photos", "paid-media/videos", "drafts", "archive"];
 const PROTECTED_FOLDERS = new Set(DEFAULT_FOLDERS);
 const MARKER = ".folder";
@@ -26,10 +27,12 @@ const TYPES = {
 // Default channel/workflow → folder assignments (Automations → Media sources).
 export const DEFAULT_SOURCES = {
   public_photos: "public/photos", public_videos: "public/videos", public_auto: "public/auto-post",
+  group_photos: "group/photos", group_videos: "group/videos", group_auto: "group/auto-post",
   vip_photos: "vip/photos", vip_videos: "vip/videos", vip_auto: "vip/auto-post", paid_media: "paid-media",
 };
 export const SOURCE_LABELS = {
   public_photos: "Public channel photos", public_videos: "Public channel videos", public_auto: "Public automatic posts",
+  group_photos: "Free group photos", group_videos: "Free group videos", group_auto: "Free group automatic posts",
   vip_photos: "VIP channel photos", vip_videos: "VIP channel videos", vip_auto: "VIP automatic posts", paid_media: "Telegram Stars paid media",
 };
 const SOURCES_KEY = "media_sources";
@@ -62,14 +65,16 @@ export function cleanName(name) {
 // The area a key belongs to decides which channels may use it.
 export function zoneOf(key) {
   const top = String(key).split("/")[0];
-  return top === "public" ? "public" : top === "vip" ? "vip" : top === "paid-media" ? "paid" : top === "drafts" ? "drafts" : top === "archive" ? "archive" : "custom";
+  return top === "public" ? "public" : top === "group" ? "group" : top === "vip" ? "vip" : top === "paid-media" ? "paid" : top === "drafts" ? "drafts" : top === "archive" ? "archive" : "custom";
 }
 // Public posts may never use VIP or paid files; paid media only from paid-media/; VIP never from paid-media/.
+// The free group may use group and public files only — never VIP, paid, drafts, archive, or custom folders.
 export function zoneAllowed(key, { target, kind }) {
   const z = zoneOf(key);
-  if (kind === "paid_media") return z === "paid";
+  if (kind === "paid_media") return target !== "group" && z === "paid";
   if (z === "paid") return false;
   if (target === "public" && z === "vip") return false;
+  if (target === "group") return z === "group" || z === "public";
   return true;
 }
 export function checkMediaRef(data) {
@@ -78,6 +83,7 @@ export function checkMediaRef(data) {
   const key = cleanKey(url.slice(3));
   if (!zoneAllowed(key, { target: data.target || "public", kind: data.kind }))
     throw new OpsError(data.kind === "paid_media" ? "Paid media must come from the paid-media folder"
+      : data.target === "group" ? "The free group can only use files from the group or public folders"
       : "This file is in the VIP or paid-media area and can't be used for this channel");
 }
 
@@ -428,6 +434,7 @@ export async function setMediaSources(ops, data, actor) {
     if (k === "paid_media" && z !== "paid") throw new OpsError("Paid media must use a folder inside paid-media/");
     if (k !== "paid_media" && z === "paid") throw new OpsError("Only paid media may use the paid-media folders");
     if (k.startsWith("public_") && z === "vip") throw new OpsError("Public channel workflows can't use VIP folders");
+    if (k.startsWith("group_") && z !== "group" && z !== "public") throw new OpsError("The free group can only use group or public folders");
     cur[k] = f;
   }
   await ops.setSetting(SOURCES_KEY, JSON.stringify(cur));

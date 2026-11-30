@@ -31,6 +31,7 @@ export async function verifyUpdate(secret, headers, body, now) {
 export function channelTarget(config, chat) {
   if (!chat) return null;
   if (config.vipChannelId && String(chat.id) === String(config.vipChannelId)) return "vip";
+  if (config.groupChatId && String(chat.id) === String(config.groupChatId)) return "group";
   const u = String(chat.username || "").toLowerCase();
   if (u && u === String(config.publicChannel || "").replace(/^@/, "").toLowerCase()) return "public";
   return null;
