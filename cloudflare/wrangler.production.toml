@@ -42,6 +42,8 @@ ENVIRONMENT = "production"
 REQUIRE_PREVIEW = "false"
 PREVIEW_CHAT_ID = ""
 PUBLIC_CHANNEL = "@yourshakhira"
+# Free Telegram group (supergroup id, -100…). Placeholder only — set the real id in the Cloudflare dashboard, not here.
+GROUP_CHAT_ID = ""
 DISCUSSION_GROUP_ID = ""
 ADMIN_CHAT_ID = ""
 BOT_USERNAME = "ShakhiraVIPBot"

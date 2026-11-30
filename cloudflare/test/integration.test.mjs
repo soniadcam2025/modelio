@@ -202,7 +202,11 @@ test("Bot & channels view is read-only and hides the webhook URL", async () => {
   const r = await worker.fetch(new Request(ORIGIN + "/api/login", { method: "POST", body: JSON.stringify({ password: PASSWORD }), headers: { "cf-connecting-ip": "1.1.1.3" } }), env);
   const cookie = r.headers.get("set-cookie").split(";")[0];
   const get = (e) => worker.fetch(new Request(ORIGIN + "/api/telegram", { headers: { cookie } }), e);
-  assert.deepEqual(await (await get(env)).json(), { configured: false });
+  const bare = await (await get(env)).json();
+  assert.equal(bare.configured, false);
+  assert.equal(bare.channels.group, null);
+  assert.equal(bare.autopost_group.enabled, false);
+  assert.equal(bare.autopost_group.configured, false);
   const realFetch = globalThis.fetch, methods = [];
   globalThis.fetch = async (url, init) => {
     const m = String(url).split("/").pop(); methods.push(m);

@@ -37,6 +37,15 @@ def test_bad_numbers_and_bools_are_rejected():
         Config.from_env({**BASE, "TRIAL_ONCE_PER_USER": "maybe"})
 
 
+def test_group_chat_id_is_optional_and_must_be_a_supergroup():
+    assert Config.from_env(BASE).group_chat_id is None
+    assert Config.from_env({**BASE, "GROUP_CHAT_ID": "-100555"}).group_chat_id == -100555
+    with pytest.raises(ConfigError, match="GROUP_CHAT_ID"):
+        Config.from_env({**BASE, "GROUP_CHAT_ID": "@notagroup"})
+    with pytest.raises(ConfigError, match="GROUP_CHAT_ID"):
+        Config.from_env({**BASE, "GROUP_CHAT_ID": "12345"})
+
+
 def test_support_username_gets_at_sign():
     cfg = Config.from_env({**BASE, "SUPPORT_USERNAME": "helpdesk"})
     assert cfg.support_username == "@helpdesk"

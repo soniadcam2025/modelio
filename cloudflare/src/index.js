@@ -8,7 +8,7 @@ import { botAllows, BotStore, PERMISSIONS } from "./bots.js";
 import { syncLiveBot } from "./live.js";
 import { handleUpdate, verifyUpdate } from "./updates.js";
 import { FEATURES, JOIN_POLICIES, Ops, OpsError, TARGETS } from "./ops.js";
-import { runCycle, sendItem } from "./scheduler.js";
+import { queueManualAutoPost, readAutopost, runCycle, sendItem, sendQueuedItem } from "./scheduler.js";
 import { SendOnlyTelegram } from "./telegram.js";
 import { AdminAccount, AuthCheckError, PASSWORD_HASH_KEY, SESSIONS_AFTER_KEY } from "./account.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
@@ -101,6 +101,8 @@ export function loadConfig(env) {
     previewChatId: String(env.PREVIEW_CHAT_ID || "").trim() || null,
     publicChannel: env.PUBLIC_CHANNEL || "@yourshakhira",
     vipChannelId: String(env.VIP_CHANNEL_ID || "").trim() || null,
+    // Free Telegram supergroup (-100…). Empty or invalid → group posting does nothing. Never a fallback chat.
+    groupChatId: /^-100\d+$/.test(String(env.GROUP_CHAT_ID || "").trim()) ? String(env.GROUP_CHAT_ID).trim() : null,
     botUsername: env.BOT_USERNAME || "ShakhiraVIPBot",
     slotTimes: slots,
     adminName: "admin",
@@ -249,9 +251,13 @@ function routes() {
   add("DELETE", "/api/bots/(\\d+)/channels/([^/]+)", async (c, m) => json(await store(c).unassignChannel(m[1], decodeURIComponent(m[2]), c.actor)));
   add("GET", "/api/bots/(\\d+)/history", async (c, m) => json(await store(c).history(m[1])));
 
-  // Read-only view of the bot and both channels (needs BOT_TOKEN; uses only get* methods).
+  // Read-only view of the bot, both channels and the free group (needs BOT_TOKEN; uses only get* methods).
   add("GET", "/api/telegram", async (c) => {
-    if (!c.env.BOT_TOKEN) return json({ configured: false });
+    if (!c.env.BOT_TOKEN) {
+      const groupAuto = readAutopost(await c.ops.getSetting("autopost:group", "null"), "group");
+      return json({ configured: false, channels: { public: null, vip: null, group: null },
+        autopost_group: { enabled: groupAuto.enabled, times_utc: groupAuto.times_utc, configured: !!c.config.groupChatId } });
+    }
     const tg = new SendOnlyTelegram({ token: c.env.BOT_TOKEN, previewChatId: c.config.previewChatId, requirePreview: c.config.requirePreview });
     const safe = (p) => p.then((v) => v).catch((e) => ({ error: String(e.message).slice(0, 120) }));
     const channel = async (chatId) => {
@@ -261,15 +267,17 @@ function routes() {
       const reactions = chat.available_reactions === undefined ? "all" : chat.available_reactions.map((r) => r.emoji || (r.custom_emoji_id ? "custom" : r.type));
       return chat.error ? { error: chat.error } : { title: chat.title, type: chat.type, username: chat.username || null, members: typeof members === "number" ? members : null, reactions };
     };
-    const [me, hook, pub, vip] = await Promise.all([safe(tg.call("getMe", {})), safe(tg.call("getWebhookInfo", {})),
-      channel(c.config.publicChannel), channel(c.config.vipChannelId)]);
+    const [me, hook, pub, vip, group, groupAuto] = await Promise.all([safe(tg.call("getMe", {})), safe(tg.call("getWebhookInfo", {})),
+      channel(c.config.publicChannel), channel(c.config.vipChannelId), channel(c.config.groupChatId),
+      readAutopost(await c.ops.getSetting("autopost:group", "null"), "group")]);
     return json({
       configured: true,
       bot: me.error ? me : { username: me.username, name: me.first_name, can_join_groups: me.can_join_groups },
       // Only whether a webhook is set and its health; the URL itself is not shown.
       webhook: hook.error ? hook : { set: !!hook.url, pending_updates: hook.pending_update_count ?? 0, last_error_at: hook.last_error_date || null,
         last_error: hook.last_error_message || null, allowed_updates: hook.allowed_updates || [] },
-      channels: { public: pub, vip },
+      channels: { public: pub, vip, group },
+      autopost_group: { enabled: groupAuto.enabled, times_utc: groupAuto.times_utc, configured: !!c.config.groupChatId },
     });
   });
   // On-demand copy to the backup D1 (the same as the daily 03:10 IST backup).
@@ -451,12 +459,16 @@ function routes() {
     return json({ results: await media(c).remove(keys.filter(Boolean), c.actor) });
   });
   add("GET", "/api/media/sources", async (c) => json({ sources: await mediaSources(c.ops), labels: SOURCE_LABELS,
-    autopost: Object.fromEntries(await Promise.all(["public", "vip"].map(async (t) => {
-      let cfg = null; try { cfg = JSON.parse(await c.ops.getSetting(`autopost:${t}`, "null")); } catch { /* default */ }
-      return [t, { times_utc: cfg?.times_utc || [], enabled: cfg && typeof cfg.enabled === "boolean" ? cfg.enabled : t === "public" }];
-    }))) }));
+    autopost: Object.fromEntries(await Promise.all(TARGETS.map(async (t) => [t, readAutopost(await c.ops.getSetting(`autopost:${t}`, "null"), t)]))) }));
   add("PUT", "/api/media/sources", async (c) => json(await setMediaSources(c.ops, (await body(c.request)).sources, c.actor)));
-  add("PUT", "/api/media/autopost/(public|vip)", async (c, m) => {
+  add("POST", "/api/media/autopost/group/test", async (c) => {
+    const item = await queueManualAutoPost(c.ops, c.ops.now(), c.env.MEDIA, "group", !!(c.config.groupChatId || c.config.previewChatId));
+    const tg = new SendOnlyTelegram({ token: c.env.BOT_TOKEN, previewChatId: c.config.previewChatId, requirePreview: c.config.requirePreview });
+    const posted = await sendQueuedItem(tg, c.ops, c.config, item.id, c.ops.now());
+    await c.ops.audit(c.actor, "autopost_test", `group #${posted.id} ${posted.status}`);
+    return json(contentOut(posted));
+  });
+  add("PUT", "/api/media/autopost/(public|vip|group)", async (c, m) => {
     const b = await body(c.request);
     const times = [...new Set((Array.isArray(b.times_utc) ? b.times_utc : String(b.times_utc || "").split(",")).map((t) => String(t).trim()).filter(Boolean))];
     for (const t of times) if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) throw new OpsError(`Times must look like 14:30 (UTC), got '${t}'`);

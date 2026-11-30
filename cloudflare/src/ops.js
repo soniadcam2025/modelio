@@ -2,7 +2,7 @@
 // A port of shakhira_bot/ops.py for Cloudflare D1. Validation rules and messages are the same.
 
 export const CONTENT_KINDS = ["text", "photo", "video", "animation", "poll", "quiz", "promo", "paid_media"];
-export const TARGETS = ["public", "vip"];
+export const TARGETS = ["public", "vip", "group"];
 export const ACTION_KINDS = ["approve_join", "decline_join", "remove_member", "unban_member", "send_dm", "close_poll"];
 export const MODERATION_KINDS = ["word", "link"];
 export const MODERATION_ACTIONS = ["delete", "delete_warn", "delete_mute"];
@@ -21,7 +21,7 @@ export const FEATURES = {
   reaction_tracking: "Record reaction counts on channel posts (via the live bot; approval L8)",
   post_expiry: "Delete posts automatically when their set expiry time is reached",
   auto_paid_media: "Post paid media automatically from the paid-media folder (R2) on a schedule",
-  r2_autopost: "Automatic posts from the R2 auto-post folders (public / VIP), with rotation and a 30-day cooldown",
+  r2_autopost: "Automatic posts from the R2 auto-post folders (public / free group / VIP), with rotation and a 30-day cooldown",
   member_sync: "Copy members and trials from the live VIP bot's database (read-only) into Subscribers",
 };
 // Telegram only lets bots delete their messages for 48 hours after sending.
@@ -50,7 +50,7 @@ export function validateContent(data) {
   if (Number.isNaN(botId)) throw new OpsError("Choose a bot");
   // "chat:<id>" targets a channel assigned to a non-primary bot (checked against bot_channels on save).
   if (!TARGETS.includes(target) && !(botId !== null && /^chat:(@[A-Za-z0-9_]{5,32}|-?\d{5,20})$/.test(target)))
-    throw new OpsError("Choose the public or the VIP channel");
+    throw new OpsError("Choose the public or the VIP channel, or the free group");
   const limit = MEDIA_KINDS.includes(kind) ? 1024 : ["poll", "quiz"].includes(kind) ? 300 : 4096;
   const text = cleanText(data.text, limit, "Text");
   let mediaUrl = String(data.media_url ?? "").trim();
@@ -81,6 +81,7 @@ export function validateContent(data) {
       if (closeAfter < 5 || closeAfter > 60 * 24 * 30) throw new OpsError("Close-after must be between 5 minutes and 30 days");
     }
   } else closeAfter = null;
+  if (kind === "paid_media" && target === "group") throw new OpsError("The free group can't use paid media");
   if (kind === "paid_media") {
     stars = toInt(data.star_count);
     if (Number.isNaN(stars)) throw new OpsError("Set a price in Stars");
@@ -230,13 +231,13 @@ export class Ops {
     await this.audit(actor, "content_create", `#${id} ${v.kind} -> ${v.target}`);
     return this.content(id);
   }
-  // A post for a bot may only target that bot's own channels; public/vip belong to the primary bot.
+  // A post for a bot may only target that bot's own channels; public/vip/group belong to the primary bot.
   async checkBotTarget(v) {
     if (v.bot_id === null) return;
     const bot = await this.one("SELECT id, is_primary, status FROM bots WHERE id = ?", v.bot_id);
     if (!bot) throw new OpsError("Choose a connected bot");
     if (TARGETS.includes(v.target)) {
-      if (!Number(bot.is_primary)) throw new OpsError("The public and VIP channels belong to the primary bot");
+      if (!Number(bot.is_primary)) throw new OpsError("The public channel, VIP channel and free group belong to the primary bot");
       return;
     }
     const own = await this.one("SELECT 1 AS ok FROM bot_channels WHERE bot_id = ? AND chat_id = ?", v.bot_id, v.target.slice(5));
@@ -342,7 +343,7 @@ export class Ops {
       .map((t) => String(t).trim()).filter(Boolean))];
     for (const t of times) if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) throw new OpsError(`Times must look like 14:30 (UTC), got '${t}'`);
     if (times.length > 6) throw new OpsError("At most 6 automatic paid-media posts a day");
-    if (!TARGETS.includes(data.target)) throw new OpsError("Choose the public or the VIP channel");
+    if (data.target !== "public" && data.target !== "vip") throw new OpsError("Choose the public or the VIP channel");
     let expire = data.expire_after_minutes;
     if (expire === "" || expire === null || expire === undefined) expire = null;
     else {

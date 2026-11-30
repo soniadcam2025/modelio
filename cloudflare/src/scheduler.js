@@ -5,6 +5,7 @@ import { syncLiveBot } from "./live.js";
 // after an uncertain result. Media comes from the private R2 library; the old GitHub Actions poster's schedule
 // was removed (PR #17), so the R2 automatic posts own the 5 AM / 10 PM IST slots.
 
+import { OpsError } from "./ops.js";
 import { TelegramError } from "./telegram.js";
 import { cleanKey, loadForTelegram, mediaKind, mediaSources, zoneAllowed } from "./r2media.js";
 
@@ -15,7 +16,17 @@ const VIDEO_EXT = [".mp4", ".mov", ".m4v", ".webm"];
 export function targetChat(config, target) {
   if (config.previewChatId) return config.previewChatId;
   if (String(target).startsWith("chat:")) return String(target).slice(5);
-  return target === "vip" ? config.vipChannelId : config.publicChannel;
+  if (target === "vip") return config.vipChannelId;
+  // Never fall back to the public or VIP chat. An unset group id means this post goes nowhere.
+  if (target === "group") return config.groupChatId || null;
+  return config.publicChannel;
+}
+
+// Saved autopost switch. Only the public channel is on when nothing has been saved; the free group and VIP stay off.
+export function readAutopost(raw, target) {
+  let cfg = null;
+  if (raw && raw !== "null") { try { cfg = typeof raw === "string" ? JSON.parse(raw) : raw; } catch { cfg = null; } }
+  return { times_utc: Array.isArray(cfg?.times_utc) ? cfg.times_utc : [], enabled: cfg && typeof cfg.enabled === "boolean" ? cfg.enabled : target === "public" };
 }
 
 // Which posts a run may touch: the primary bot's (no bot, or the registered primary) or one other bot's.
@@ -36,6 +47,7 @@ function markup(item, config) {
 
 export async function sendItem(tg, config, item, text) {
   const chat_id = targetChat(config, item.target);
+  if (!chat_id) throw new Error(item.target === "group" ? "GROUP_CHAT_ID is not set" : "No chat is configured for this post");
   const reply_markup = markup(item, config);
   const caption = text || undefined;
   // Telegram's "protected content": no forwarding or saving in official apps. Screenshots and other apps can still copy it.
@@ -90,6 +102,11 @@ export async function publishDue(tg, ops, config, now, alert = async () => {}, b
   }
   for (const item of await ops.all("SELECT * FROM content_items WHERE status='scheduled' AND scheduled_at <= ?" + sc + " ORDER BY scheduled_at, id LIMIT ?", now, ...sa, MAX_POSTS_PER_CYCLE)) {
     if (!(await claim(ops, item.id, now))) continue;
+    if (item.target === "group" && !targetChat(config, item.target)) {
+      await setStatus(ops, item.id, "failed", "GROUP_CHAT_ID is not set; nothing was posted", now);
+      counts.failed++;
+      continue;
+    }
     if (botScope?.bot && !botAllows(botScope.bot, item.kind)) {
       await setStatus(ops, item.id, "failed", `@${botScope.bot.username} does not have permission for ${item.kind} posts`, now);
       counts.failed++;
@@ -279,20 +296,74 @@ async function listR2(bucket, folder) {
 // longest ago once its 30-day cooldown has passed; nothing qualifies → skip and alert. Each slot is claimed
 // first (auto_paid_runs, key "auto-<target>:<slot>"), so a slot can never create two posts.
 export const AUTOPOST_COOLDOWN = 30 * 86400;
+const AUTOPOST_TARGETS = ["public", "group", "vip"];
+
+async function nextAutoFile(ops, bucket, target, now) {
+  const folder = (await mediaSources(ops))[`${target}_auto`];
+  let history = {};
+  try { history = JSON.parse(await ops.getSetting(`autopost_history:${target}`, "{}")); } catch { /* fresh */ }
+  const files = (await listR2(bucket, folder)).filter((o) => mediaKind(o.httpMetadata?.contentType) && zoneAllowed(o.key, { target, kind: "photo" }));
+  const fresh = files.filter((o) => !history[o.key]).sort((a, b) => new Date(a.uploaded) - new Date(b.uploaded));
+  const reuse = files.filter((o) => history[o.key] && now - history[o.key] >= AUTOPOST_COOLDOWN).sort((a, b) => history[a.key] - history[b.key]);
+  return { folder, history, next: fresh[0] || reuse[0] || null };
+}
+
+async function queueAutoFile(ops, now, target, next, history, source) {
+  const mk = mediaKind(next.httpMetadata.contentType);
+  const item = await ops.createContent({ kind: mk === "image" ? "photo" : mk === "gif" ? "animation" : "video", target,
+    media_url: "r2:" + cleanKey(next.key), use_caption_library: true, source }, "automation");
+  await ops.scheduleContent(item.id, now, "automation");
+  history[next.key] = now;
+  await ops.setSetting(`autopost_history:${target}`, JSON.stringify(history));
+  return item;
+}
+
+// One immediate post for the free group, using the same rotation and the same folder rules as the schedule.
+// chatReady is false when GROUP_CHAT_ID is unset and there is no preview chat: nothing is created or sent.
+export async function queueManualAutoPost(ops, now, bucket, target, chatReady) {
+  if (target !== "group") throw new OpsError("A manual test post is only for the free group");
+  if (!chatReady) throw new OpsError("GROUP_CHAT_ID is not set, so nothing was posted");
+  if (!bucket) throw new OpsError("Media storage (R2) is not connected");
+  const { folder, history, next } = await nextAutoFile(ops, bucket, target, now);
+  if (!next) throw new OpsError(`No eligible file in ${folder}. The free group only uses group and public files, and each file waits 30 days before it can post again.`);
+  return queueAutoFile(ops, now, target, next, history, `manual:r2:${next.key}`);
+}
+
+// Send one already-scheduled post now (the manual group test). Other due posts are left for the cron run.
+export async function sendQueuedItem(tg, ops, config, id, now) {
+  const item = await ops.content(id);
+  if (!item) throw new OpsError("Not found");
+  if (item.target === "group" && !targetChat(config, item.target)) throw new OpsError("GROUP_CHAT_ID is not set, so nothing was posted");
+  if (!(await claim(ops, item.id, now))) throw new OpsError("That post is already being sent");
+  let text = item.text;
+  if (!text && item.use_caption_library) text = (await ops.nextCaption(now)) || "";
+  if (item.hashtags && !["poll", "quiz"].includes(item.kind)) text = text ? `${text}\n\n${item.hashtags}` : item.hashtags;
+  try {
+    const result = await sendItem(tg, config, item, text);
+    const status = result?.simulated ? "simulated" : "posted";
+    await ops.run("UPDATE content_items SET status=?, message_id=?, posted_at=?, last_error=?, text=?, updated_at=? WHERE id=?",
+      status, result?.message_id ?? null, now, result?.simulated ? "Simulated in staging: nothing was sent to Telegram" : "", text, now, item.id);
+    return ops.content(id);
+  } catch (err) {
+    await ops.run("UPDATE content_items SET status='failed', last_error=?, updated_at=? WHERE id=?", String(err.message).slice(0, 500), now, item.id);
+    throw new OpsError(`Test post failed: ${String(err.message).slice(0, 180)}`);
+  }
+}
+
 // report: why each target did or didn't post this minute (logged with every cycle, so a skip is never silent).
 // The public channel is ON by default once "Automatic posts from R2" is switched on (the GitHub schedule was removed
 // from the repository in PR #17, so there is nothing to double up with); it can be switched off in Media sources.
+// The free group uses the same 5 AM / 10 PM IST slots when its times box is empty, and stays OFF until switched on.
 // VIP needs its own explicit switch. testSlot: a one-off extra slot "YYYY-MM-DDTHH:MM" (UTC) set at deploy time.
-export async function queueR2AutoPosts(ops, now, bucket, slotTimes, alert = async () => {}, report = {}, testSlot = "") {
+// groupChatId: required before a group slot creates a post. Unset → the group does nothing (no fallback chat).
+export async function queueR2AutoPosts(ops, now, bucket, slotTimes, alert = async () => {}, report = {}, testSlot = "", groupChatId = null) {
   if (!bucket) { report.reason = "no media bucket"; return []; }
-  const sources = await mediaSources(ops);
   const queued = [];
-  for (const target of ["public", "vip"]) {
-    let cfg;
-    try { cfg = JSON.parse(await ops.getSetting(`autopost:${target}`, "null")); } catch { cfg = null; }
-    const enabled = cfg && typeof cfg.enabled === "boolean" ? cfg.enabled : target === "public";
+  for (const target of AUTOPOST_TARGETS) {
+    const { enabled, times_utc: savedTimes } = readAutopost(await ops.getSetting(`autopost:${target}`, "null"), target);
     if (!enabled) { report[target] = "off (Automation → Media sources)"; continue; }
-    const times = cfg?.times_utc?.length ? cfg.times_utc : slotTimes.map(([h, m]) => `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
+    if (target === "group" && !groupChatId) { report[target] = "GROUP_CHAT_ID is not set"; continue; }
+    const times = savedTimes.length ? savedTimes : slotTimes.map(([h, m]) => `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
     const slots = dueSlots(times, now);
     const t = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})$/.exec(String(testSlot || ""));
     if (target === "public" && t) {
@@ -303,25 +374,14 @@ export async function queueR2AutoPosts(ops, now, bucket, slotTimes, alert = asyn
     for (const { slot } of slots) {
       const claim = await ops.run("INSERT INTO auto_paid_runs (slot, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING", `auto-${target}:${slot}`, now);
       if (claim.meta.changes !== 1) { report[target] = `slot ${slot} already handled`; continue; }
-      const folder = sources[`${target}_auto`];
-      let history = {};
-      try { history = JSON.parse(await ops.getSetting(`autopost_history:${target}`, "{}")); } catch { /* fresh */ }
-      const files = (await listR2(bucket, folder)).filter((o) => mediaKind(o.httpMetadata?.contentType) && zoneAllowed(o.key, { target, kind: "photo" }));
-      const fresh = files.filter((o) => !history[o.key]).sort((a, b) => new Date(a.uploaded) - new Date(b.uploaded));
-      const reuse = files.filter((o) => history[o.key] && now - history[o.key] >= AUTOPOST_COOLDOWN).sort((a, b) => history[a.key] - history[b.key]);
-      const next = fresh[0] || reuse[0];
+      const { folder, history, next } = await nextAutoFile(ops, bucket, target, now);
       if (!next) {
         await ops.run("UPDATE auto_paid_runs SET note=? WHERE slot=?", `no file qualifies in ${folder}`, `auto-${target}:${slot}`);
         await alert(`Automatic ${target} post skipped: no new file in ${folder} and every file was posted in the last 30 days.`, "autopost");
         report[target] = `slot ${slot}: no eligible file in ${folder}`;
         continue;
       }
-      const mk = mediaKind(next.httpMetadata.contentType);
-      const item = await ops.createContent({ kind: mk === "image" ? "photo" : mk === "gif" ? "animation" : "video", target,
-        media_url: "r2:" + cleanKey(next.key), use_caption_library: true, source: `auto:r2:${next.key}` }, "automation");
-      await ops.scheduleContent(item.id, now, "automation");
-      history[next.key] = now;
-      await ops.setSetting(`autopost_history:${target}`, JSON.stringify(history));
+      const item = await queueAutoFile(ops, now, target, next, history, `auto:r2:${next.key}`);
       await ops.run("UPDATE auto_paid_runs SET public_id=?, content_id=? WHERE slot=?", "r2:" + next.key, item.id, `auto-${target}:${slot}`);
       queued.push(item.id);
       report[target] = `slot ${slot}: queued post #${item.id} (${next.key})`;
@@ -379,7 +439,7 @@ export async function runCycle(tg, ops, config, now, alert, { liveDb = null, bot
   if (on("auto_paid_media")) summary.auto_paid_queued = (await queueAutoPaidMedia(ops, now, bucket)).length;
   if (on("r2_autopost")) {
     const report = {};
-    summary.auto_posts_queued = (await queueR2AutoPosts(ops, now, bucket, config.slotTimes, alert, report, config.autopostTestSlot)).length;
+    summary.auto_posts_queued = (await queueR2AutoPosts(ops, now, bucket, config.slotTimes, alert, report, config.autopostTestSlot, config.groupChatId)).length;
     summary.autopost = report;
   } else summary.autopost = { off: "Features & settings → Automatic posts from R2 is off" };
   if (paused) { summary.paused = true; return summary; }
