@@ -283,6 +283,16 @@ python -m dashboard serve
 python -m shakhira_bot --worker        # in another terminal (or the systemd units in deploy/)
 ```
 
+## Video calls (Cloudflare admin)
+
+The deployed admin is the Cloudflare Worker `shakhira-admin` (`cloudflare/`). **Video calls** in that dashboard sells a private video call for Telegram Stars.
+
+- A daily promo can post to the public channel and to `GROUP_CHAT_ID`. Both switches are **off** until an admin turns them on. Default time is **10:00 IST**, once a day. The button `📞 Video Call with me` opens `https://t.me/<bot>?start=vc`.
+- Default prices, stored in the database (not in git): 5 min = 10 ⭐, 10 min = 20 ⭐, 30 min = 60 ⭐, Other = 2 ⭐ per minute between 1 and 120. **Online now** is off until switched on. Offline, the bot does not send an invoice.
+- After payment the fan and `ADMIN_CHAT_ID` get the same Jitsi link. Bookings, totals and refunds are on the Video calls page.
+
+No new environment variables. Existing ones used: `BOT_TOKEN`, `BOT_USERNAME`, `PUBLIC_CHANNEL`, `GROUP_CHAT_ID`, `ADMIN_CHAT_ID`. Do not put real values in the repo. Schema and the live-bot forward step are in `cloudflare/README.md` and `cloudflare/LIVE_BOT_INTEGRATION.md`.
+
 ## Tests
 
 ```bash

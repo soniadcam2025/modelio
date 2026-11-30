@@ -1,5 +1,6 @@
 import { botAllows } from "./bots.js";
 import { syncLiveBot } from "./live.js";
+import { sendDueVideoCallPromos } from "./videocall.js";
 // Send-only automation, run by the Worker's cron trigger. A port of shakhira_bot/scheduler.py.
 // Every part is off until its feature flag is on. A post is claimed before it is sent and is never re-sent
 // after an uncertain result. Media comes from the private R2 library; the old GitHub Actions poster's schedule
@@ -443,6 +444,8 @@ export async function runCycle(tg, ops, config, now, alert, { liveDb = null, bot
     summary.autopost = report;
   } else summary.autopost = { off: "Features & settings → Automatic posts from R2 is off" };
   if (paused) { summary.paused = true; return summary; }
+  // Daily video-call promo (off until an admin enables a destination). One post per destination per IST day.
+  summary.video_call_promo = await sendDueVideoCallPromos(tg, ops, config, now);
   // Primary bot (@ShakhiraVIPBot): runs unless it is registered with its automation switched off.
   const primary = bots.find((b) => Number(b.is_primary));
   const primaryScope = { primary: true, primaryId: primary?.id ?? null, bot: primary || null };

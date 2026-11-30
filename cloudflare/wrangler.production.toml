@@ -43,8 +43,10 @@ REQUIRE_PREVIEW = "false"
 PREVIEW_CHAT_ID = ""
 PUBLIC_CHANNEL = "@yourshakhira"
 # Free Telegram group (supergroup id, -100…). Placeholder only — set the real id in the Cloudflare dashboard, not here.
+# Also used by the video-call promo when that destination is switched on (off by default).
 GROUP_CHAT_ID = ""
 DISCUSSION_GROUP_ID = ""
+# Booking notices for paid video calls go here. Placeholder only — set the real id in the Cloudflare dashboard.
 ADMIN_CHAT_ID = ""
 BOT_USERNAME = "ShakhiraVIPBot"
 POST_SLOTS_UTC = "16:30,23:30"

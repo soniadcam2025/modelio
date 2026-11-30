@@ -32,7 +32,7 @@ live bot D1 shakhira-vip ──(after approval L4: read-only member sync)──�
 - Failed sign-ins are rate-limited: 5 per address and 20 overall per 15 minutes.
 
 ### Migrations
-Apply in order: `0001` (schema), `0002` (least-privilege gateway), `0003` (live sync and forwarded updates). Both projects are at `0003`.
+Apply in order. `0007_video_calls.sql` adds `shakhira.video_call_bookings` for paid video-call bookings (prices stay in `settings`, key `videocall`). Apply it before deploying the Worker that reads that table.
 
 ## Settings (names only; values live in Vercel, Cloudflare and Supabase, never in git)
 

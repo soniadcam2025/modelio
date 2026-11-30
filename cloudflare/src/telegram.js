@@ -9,6 +9,8 @@
 export const ALLOWED_METHODS = new Set([
   "sendMessage", "sendPhoto", "sendVideo", "sendAnimation", "sendPoll", "stopPoll", "sendPaidMedia", "deleteMessage",
   "approveChatJoinRequest", "declineChatJoinRequest", "banChatMember", "unbanChatMember", "getChatMember", "restrictChatMember",
+  // Video-call Stars: sendInvoice in the chat (createInvoiceLink is the same invoice as a link). Refunds from the dashboard.
+  "sendInvoice", "createInvoiceLink", "answerPreCheckoutQuery", "answerCallbackQuery", "refundStarPayment",
 ]);
 
 export class TelegramError extends Error {

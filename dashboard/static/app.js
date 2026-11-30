@@ -96,6 +96,7 @@ const STATUS_CHIP = {
   posted: "good", scheduled: "info", simulated: "info", draft: "", sending: "warn", failed: "bad", uncertain: "warn", cancelled: "",
   approved: "good", declined: "", pending: "warn", done: "good", queued: "info",
   monthly: "good", trial: "info", left: "", none: "",
+  paid: "good", refunded: "",
 };
 const chip = (status, label) => h("span", { class: "chip " + (STATUS_CHIP[status] ?? "") }, label || status);
 
@@ -219,6 +220,7 @@ const PAGES = [
   ["automation", "Automations", pageAutomation],
   ["settings", "Features & settings", pageSettings],
   ["bots", "Bots & channels", pageBots],
+  ["videocalls", "Video calls", pageVideoCalls],
   ["analytics", "Analytics", pageAnalytics],
   ["security", "Security & backups", pageSecurity],
   ["account", "Admin account", pageAccount],
@@ -230,6 +232,7 @@ const ROUTE_ALIAS = { "tg-overview": "overview", library: "media", integrations:
 // Sidebar tree. Leaves are route ids; groups collapse (remembered per browser).
 const NAV = [
   { id: "overview" },
+  { id: "videocalls" },
   { group: "publishing", label: "Publishing", children: ["tg-create", "content", "calendar", "media", "tg-paid"] },
   { group: "audience", label: "VIP audience", children: ["subscribers", "joins", "moderation"] },
   { group: "automation", label: "Automation", children: ["automation", "settings", "bots"] },
@@ -901,6 +904,78 @@ async function pageActivity(main) {
         { label: "Detail", render: (a) => h("span", { class: "small" }, a.detail) },
       ], audit, { empty: "No changes yet" }))));
 }
+
+async function pageVideoCalls(main) {
+  const data = await api("/api/video-calls");
+  const s = data.settings;
+  const totals = data.totals || {};
+  const sw = (label, key, onText, offText) => h("div", { class: "toggle-row" }, h("div", {}, s[key] ? onText : offText),
+    h("button", { class: "switch", role: "switch", "aria-checked": String(!!s[key]), "aria-label": label,
+      onclick: async () => {
+        if (await act(() => api("/api/video-calls/settings", { method: "PUT", body: { [key]: !s[key] } }), s[key] ? offText : onText)) route();
+      } }));
+  const time = h("input", { value: s.promo_time_ist, required: true, pattern: "([01][0-9]|2[0-3]):[0-5][0-9]", "aria-label": "Post time IST" });
+  const text = h("textarea", { maxlength: 1000, required: true, rows: 5 });
+  text.value = s.promo_text;
+  const rate = h("input", { type: "number", min: 1, step: 1, value: s.other_stars_per_minute, required: true });
+  const minM = h("input", { type: "number", min: 1, step: 1, value: s.other_min_minutes, required: true });
+  const maxM = h("input", { type: "number", min: 1, step: 1, value: s.other_max_minutes, required: true });
+  const presetInputs = s.presets.map((p) => ({
+    minutes: h("input", { type: "number", min: 1, step: 1, value: p.minutes, required: true, "aria-label": "Minutes" }),
+    stars: h("input", { type: "number", min: 1, step: 1, value: p.stars, required: true, "aria-label": "Stars" }),
+  }));
+  put(main,
+    head("Video calls", "Stars bookings for a private video call. The daily promo and the online switch are off until you turn them on."),
+    h("div", { class: "grid kpis" },
+      kpi("Paid", num(totals.paid), `${num(totals.stars_paid)} ⭐ kept`),
+      kpi("Refunded", num(totals.refunded), `${num(totals.stars_refunded)} ⭐ returned`),
+      kpi("Pending", num(totals.pending), "invoice sent, not paid yet"),
+      kpi("Minutes sold", num(totals.minutes_paid), "paid bookings")),
+    h("section", { class: "card" }, h("h2", {}, "Online"),
+      h("p", { class: "muted small" }, "Offline, the bot replies “I'm offline right now, back soon 💋” and does not send an invoice. A payment already started is rejected."),
+      sw("Online now", "online", "Online now", "Offline")),
+    h("section", { class: "card" }, h("h2", {}, "Daily promo"),
+      h("p", { class: "muted small" }, "Once a day, at the IST time below, to each destination that is on. The button opens a private chat with the bot. A test post does not use up that day's slot. The free group needs GROUP_CHAT_ID."),
+      sw("Public channel promo", "promo_channel", "Public channel on", "Public channel off"),
+      sw("Free group promo", "promo_group", "Free group on", "Free group off"),
+      h("form", { onsubmit: async (e) => { e.preventDefault();
+        const body = {
+          promo_time_ist: time.value.trim(), promo_text: text.value,
+          other_stars_per_minute: Number(rate.value), other_min_minutes: Number(minM.value), other_max_minutes: Number(maxM.value),
+          presets: presetInputs.map((p) => ({ minutes: Number(p.minutes.value), stars: Number(p.stars.value) })),
+        };
+        if (await act(() => api("/api/video-calls/settings", { method: "PUT", body }), "Saved")) route();
+      } },
+        field("Post time (IST, once a day)", time, "24-hour HH:MM. Default 10:00. A late run still posts once, up to 15 minutes after this time."),
+        field("Message", text),
+        h("p", { class: "small" }, "Prices (whole Stars)"),
+        ...presetInputs.map((p, i) => h("div", { class: "grid two" }, field(`Option ${i + 1} minutes`, p.minutes), field(`Option ${i + 1} Stars`, p.stars))),
+        h("div", { class: "grid two" }, field("Other: Stars per minute", rate), field("Other: minimum minutes", minM)),
+        field("Other: maximum minutes", maxM, "Defaults: 5 min = 10 ⭐, 10 min = 20 ⭐, 30 min = 60 ⭐, Other = 2 ⭐ per minute, from 1 to 120."),
+        h("div", { class: "row" },
+          h("button", { type: "submit" }, "Save"),
+          h("button", { type: "button", onclick: async () => {
+            const r = await act(() => api("/api/video-calls/promo/test", { method: "POST", body: {} }));
+            if (r) toast(r.summary);
+          } }, "Send test post now")))),
+    h("section", { class: "card" }, h("h2", {}, "Bookings"),
+      table([
+        { label: "When", render: (b) => when(b.paid_at || b.created_at) },
+        { label: "Fan", render: (b) => h("div", {}, plainFan(b), h("div", { class: "small muted" }, b.username ? `@${b.username}` : "no username")) },
+        { label: "Minutes", num: true, render: (b) => num(b.minutes) },
+        { label: "Stars", num: true, render: (b) => num(b.stars) },
+        { label: "Status", render: (b) => chip(b.status) },
+        { label: "Room", render: (b) => b.room_link ? h("span", { class: "small" }, b.room_link) : "—" },
+        { label: "Charge", render: (b) => h("span", { class: "small mono" }, b.telegram_payment_charge_id || "—") },
+        { label: "", render: (b) => b.status === "paid" ? h("button", { type: "button", onclick: async (e) => {
+          e.stopPropagation();
+          if (!confirm(`Refund ${b.stars} Stars for this ${b.minutes} minute call?`)) return;
+          if (await act(() => api(`/api/video-calls/${b.id}/refund`, { method: "POST", body: {} }), "Refunded")) route();
+        } }, "Refund") : null },
+      ], data.bookings || [], { empty: "No bookings yet." })));
+}
+
+function plainFan(b) { return b.first_name || "Fan"; }
 
 // ---------- start ----------
 
