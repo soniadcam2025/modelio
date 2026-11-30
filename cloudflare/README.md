@@ -54,7 +54,7 @@ To make Video call Click here below
 
 `/start vc` offers the preset lengths (default 5 min = 10 ⭐, 10 min = 20 ⭐, 30 min = 60 ⭐) and **Other** (default 2 ⭐ per minute, 1–120). Prices, the lengths, and the Other limits are saved in the database (`settings` key `videocall`), not in the Worker vars. They must be positive whole numbers.
 
-While **Offline** (the default), the bot replies `I'm offline right now, back soon 💋` and will not send an invoice. `pre_checkout_query` is rejected as well. After a successful Stars payment the fan and `ADMIN_CHAT_ID` both receive the same `https://meet.jit.si/…` room (24 random letters and digits). The dashboard lists every booking and can refund it with `refundStarPayment`.
+While **Offline** (the default), the bot replies `I'm offline right now, back soon 💋` and will not send an invoice. `pre_checkout_query` is rejected as well. After a successful Stars payment the fan and `ADMIN_CHAT_ID` both receive the same `https://meet.jit.si/…` room (24 random letters and digits). Each notice is remembered on its own. If Telegram does not accept one of them, the per-minute cron sends it again, including while automation is paused. The dashboard lists every booking and can refund it with `refundStarPayment`. A token saved under Bots & integrations is used for these replies when `BOT_TOKEN` is not set on the Worker. In preview mode, checkout and button answers are sent only for the preview chat.
 
 No new secrets or vars. These existing ones are used (leave them empty in git; set real values only in the Cloudflare dashboard):
 

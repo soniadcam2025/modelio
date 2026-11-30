@@ -55,9 +55,14 @@ export class SendOnlyTelegram {
     if (this.requirePreview && !READ_ONLY_METHODS.has(method)) {
       if (!this.previewChatId && !this.simulating) throw new Error("Staging lock: PREVIEW_CHAT_ID is required to send anything");
       const chatBound = method.startsWith("send") || method === "deleteMessage" || method === "stopPoll";
-      if (chatBound && !this.simulating && String(params.chat_id) !== this.previewChatId)
+      // These have no chat of their own. The caller passes the private chat (the fan's user id) and it is
+      // removed before Telegram sees it. Anyone other than the preview chat is still refused.
+      const previewScoped = method === "answerCallbackQuery" || method === "answerPreCheckoutQuery" ? params.chat_id
+        : method === "refundStarPayment" ? params.user_id : undefined;
+      const scoped = chatBound || previewScoped !== undefined;
+      if (scoped && !this.simulating && String(previewScoped ?? params.chat_id) !== this.previewChatId)
         throw new Error("Staging lock: messages may only go to the preview chat");
-      if (!chatBound && !this.simulating)
+      if (!scoped && !this.simulating)
         throw new Error(`Staging lock: ${method} is not allowed in staging`);
     }
     if (this.simulating) {
@@ -79,7 +84,10 @@ export class SendOnlyTelegram {
         form.append(file.field, file.blob, file.filename);
         init = { method: "POST", body: form };
       } else {
-        init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(params) };
+        const wire = { ...params };
+        // chat_id on these two is only the preview-lock check above. Telegram does not accept it.
+        if (method === "answerCallbackQuery" || method === "answerPreCheckoutQuery") delete wire.chat_id;
+        init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(wire) };
       }
       response = await this.fetch(`https://api.telegram.org/bot${this.token}/${method}`, init);
     } catch (err) {

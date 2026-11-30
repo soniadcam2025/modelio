@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { hashPassword } from "../src/auth.js";
-import worker, { runScheduled } from "../src/index.js";
+import { encryptSecret } from "../src/crypto.js";
+import worker, { receiveForwardedUpdate, runScheduled } from "../src/index.js";
 import { Ops } from "../src/ops.js";
 import { SendOnlyTelegram } from "../src/telegram.js";
-import { handleUpdate } from "../src/updates.js";
+import { handleUpdate, signUpdate } from "../src/updates.js";
 import {
-  DEFAULT_PROMO_TEXT, OFFLINE_TEXT, PROMO_BUTTON, applyVideoCallSettings, defaultVideoCallSettings, invoiceParams,
+  DEFAULT_PROMO_TEXT, OFFLINE_TEXT, PROMO_BUTTON, applyVideoCallSettings, defaultVideoCallSettings, deliverBookingNotices, invoiceParams,
   priceFor, promoMarkup, promoWindow, refundVideoCall, roomSlug, saveVideoCallSettings, validateOtherMinutes, validatePreCheckout,
 } from "../src/videocall.js";
 import { makeD1 } from "./d1shim.mjs";
@@ -137,7 +138,8 @@ test("offline blocks the menu and pre-checkout; a paid booking stores the charge
   } }), ctx), "videocall: paid");
   assert.equal(await ops.one("SELECT COUNT(*) AS n FROM video_call_bookings WHERE status = 'paid'").then((r) => r.n), 1);
   assert.equal(tg.calls.filter((c) => c.method === "sendMessage" && String(c.params.chat_id) === "99").length, 1, "admin is told once");
-  assert.ok(tg.calls.length > before, "the fan still receives the link if the update is retried");
+  assert.equal(tg.calls.length, before, "a second copy does not send the room link again");
+  assert.ok((await ops.one("SELECT fan_notified_at, admin_notified_at FROM video_call_bookings WHERE payload = ?", invoice.payload)).fan_notified_at);
 
   const refunded = await refundVideoCall(tg, ops, booking.id, "admin", NOW);
   assert.equal(refunded.status, "refunded");
@@ -238,13 +240,79 @@ test("Stars invoice methods are allowed and keep an empty provider token", async
     },
   });
   await tg.call("sendInvoice", invoiceParams(42, 10, 20, "vc:payload"));
-  await tg.call("answerPreCheckoutQuery", { pre_checkout_query_id: "q", ok: true });
+  await tg.call("answerPreCheckoutQuery", { pre_checkout_query_id: "q", ok: true, chat_id: 42 });
   await tg.call("refundStarPayment", { user_id: 42, telegram_payment_charge_id: "ch" });
   await tg.call("createInvoiceLink", { ...invoiceParams(42, 10, 20, "vc:payload"), chat_id: undefined });
   assert.match(seen[0].url, /sendInvoice$/);
   assert.equal(seen[0].body.currency, "XTR");
   assert.equal(seen[0].body.provider_token, "");
+  assert.equal(seen[1].body.chat_id, undefined);
+  assert.equal(seen[1].body.ok, true);
   assert.match(seen[2].url, /refundStarPayment$/);
   assert.equal(seen[3].body.currency, "XTR");
   assert.equal(seen[3].body.provider_token, "");
+
+  const preview = new SendOnlyTelegram({
+    token: "1:T", previewChatId: "42", requirePreview: true,
+    fetchImpl: async (_url, init) => { seen.push({ body: JSON.parse(init.body) }); return new Response(JSON.stringify({ ok: true, result: true })); },
+  });
+  await preview.call("answerCallbackQuery", { callback_query_id: "cb", chat_id: 42 });
+  await preview.call("answerPreCheckoutQuery", { pre_checkout_query_id: "pq", ok: false, error_message: OFFLINE_TEXT, chat_id: "42" });
+  await preview.call("refundStarPayment", { user_id: "42", telegram_payment_charge_id: "ch" });
+  assert.equal(seen.at(-3).body.chat_id, undefined);
+  assert.equal(seen.at(-3).body.callback_query_id, "cb");
+  assert.equal(seen.at(-2).body.chat_id, undefined);
+  await assert.rejects(preview.call("answerCallbackQuery", { callback_query_id: "cb", chat_id: 7 }), /preview chat/);
+  await assert.rejects(preview.call("answerCallbackQuery", { callback_query_id: "cb" }), /not allowed in staging/);
+  await assert.rejects(preview.call("refundStarPayment", { user_id: 7, telegram_payment_charge_id: "ch" }), /preview chat/);
+});
+
+test("a failed room-link send is retried by the scheduler, and the admin is told even if the fan send fails", async () => {
+  const ops = new Ops(makeD1(), () => NOW);
+  await ops.run("INSERT INTO video_call_bookings (user_id, username, first_name, minutes, stars, kind, status, telegram_payment_charge_id, payload, room_slug, room_link, created_at, paid_at) VALUES (42, 'lover', 'Lina', 5, 10, 'preset', 'paid', 'ch_retry', 'vc:retry', 'abcdefghijABCDEFGHIJ12', 'https://meet.jit.si/abcdefghijABCDEFGHIJ12', ?, ?)", NOW, NOW);
+  let fans = 0;
+  const tg = { call: async (_method, params) => { if (params.chat_id === 42) { fans++; if (fans === 1) throw new Error("network"); } } };
+  const first = await deliverBookingNotices(tg, ops, config, NOW);
+  assert.equal(first.failed, 1);
+  assert.equal(first.admin, 1);
+  assert.equal((await ops.one("SELECT fan_notified_at AS n FROM video_call_bookings WHERE id = 1")).n, null);
+  assert.equal((await ops.one("SELECT admin_notified_at AS n FROM video_call_bookings WHERE id = 1")).n, NOW);
+  assert.equal((await deliverBookingNotices(tg, ops, config, NOW + 60)).fan, 1);
+  assert.equal((await ops.one("SELECT fan_notified_at AS n FROM video_call_bookings WHERE id = 1")).n, NOW + 60);
+  assert.equal((await deliverBookingNotices(tg, ops, config, NOW + 120)).checked, 0);
+
+  const paused = env();
+  const store = new Ops(paused.DB, () => NOW);
+  await store.run("INSERT INTO video_call_bookings (user_id, username, first_name, minutes, stars, kind, status, telegram_payment_charge_id, payload, room_slug, room_link, created_at, paid_at) VALUES (42, 'lover', 'Lina', 5, 10, 'preset', 'paid', 'ch_pause', 'vc:pause', 'bbcdefghijABCDEFGHIJ12', 'https://meet.jit.si/bbcdefghijABCDEFGHIJ12', ?, ?)", NOW, NOW);
+  await store.setSetting("automation_paused", "1");
+  const run = await runScheduled(paused, NOW);
+  assert.equal(run.summary.paused, true);
+  assert.equal(run.summary.video_call_notices.fan, 1);
+  assert.ok((await store.one("SELECT fan_notified_at AS n FROM video_call_bookings WHERE payload = 'vc:pause'")).n);
+});
+
+test("a forwarded video-call update uses the primary token saved in the dashboard", async () => {
+  const key = Buffer.alloc(32, 7).toString("base64");
+  const token = "1111111111:AAprimaryprimaryprimaryprimaryprim1";
+  const db = makeD1();
+  const ops = new Ops(db, () => NOW);
+  await ops.run("INSERT INTO bots (bot_user_id, username, token_cipher, is_primary, created_at, updated_at) VALUES (1111111111, 'ShakhiraVIPBot', ?, 1, ?, ?)",
+    await encryptSecret(key, token, "bot:1111111111"), NOW, NOW);
+  await saveVideoCallSettings(ops, { online: true }, "admin");
+  const secret = "u".repeat(48);
+  const body = JSON.stringify({ update_id: 1, message: { message_id: 1, chat: { id: 42, type: "private" }, from: fan, text: "/start vc" } });
+  const calls = [];
+  const previous = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { calls.push(String(url)); return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { headers: { "content-type": "application/json" } }); };
+  try {
+    const res = await receiveForwardedUpdate(new Request(ORIGIN + "/internal/update", { method: "POST", body, headers: await signUpdate(secret, body, NOW) }),
+      { DB: db, UPDATE_SECRET: secret, CREDENTIALS_KEY: key, ENVIRONMENT: "production", REQUIRE_PREVIEW: "false", BOT_USERNAME: "ShakhiraVIPBot", PUBLIC_CHANNEL: "@yourshakhira" }, NOW);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).result, "videocall: menu");
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].endsWith("/sendMessage"));
+    assert.ok(calls[0].includes("/bot" + token + "/"));
+  } finally {
+    globalThis.fetch = previous;
+  }
 });

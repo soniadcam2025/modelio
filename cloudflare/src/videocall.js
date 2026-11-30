@@ -344,7 +344,7 @@ async function handleCallback(cb, ctx) {
   const data = String(cb.data || "");
   if (!data.startsWith("vc:")) return null;
   const chatId = cb.message?.chat?.id || cb.from.id;
-  await ctx.tg.call("answerCallbackQuery", { callback_query_id: cb.id });
+  await ctx.tg.call("answerCallbackQuery", { callback_query_id: cb.id, chat_id: cb.from?.id });
   const settings = await loadVideoCallSettings(ctx.ops);
   if (!settings.online) {
     await clearWait(ctx.ops, cb.from.id);
@@ -376,30 +376,46 @@ async function handlePreCheckout(q, ctx) {
   const booking = await ctx.ops.one("SELECT * FROM video_call_bookings WHERE payload = ?", q.invoice_payload);
   const verdict = validatePreCheckout(settings, booking, q);
   await ctx.tg.call("answerPreCheckoutQuery", verdict.ok
-    ? { pre_checkout_query_id: q.id, ok: true }
-    : { pre_checkout_query_id: q.id, ok: false, error_message: verdict.error });
+    ? { pre_checkout_query_id: q.id, ok: true, chat_id: q.from?.id }
+    : { pre_checkout_query_id: q.id, ok: false, error_message: verdict.error, chat_id: q.from?.id });
   return verdict.ok ? "videocall: pre_checkout ok" : "videocall: pre_checkout rejected";
 }
 
-async function notifyPaid(ctx, booking, link) {
-  await ctx.tg.call("sendMessage", {
-    chat_id: booking.user_id,
-    text: `You're booked for ${booking.minutes} minutes.\nJoin the video call:\n${link}`,
-  });
-  if (!ctx.config.adminChatId) return;
-  const claim = await ctx.ops.run("INSERT INTO reminders_sent (key, sent_at) VALUES (?, ?) ON CONFLICT DO NOTHING", `vc_admin:${booking.id}`, ctx.now);
-  if (claim.meta.changes !== 1) return;
+function fanNotice(booking) {
+  return `You're booked for ${booking.minutes} minutes.\nJoin the video call:\n${booking.room_link}`;
+}
+function adminNotice(booking) {
   const name = plain(booking.first_name, 128) || "Fan";
   const user = booking.username ? `@${plain(booking.username, 64)}` : "no username";
-  try {
-    await ctx.tg.call("sendMessage", {
-      chat_id: ctx.config.adminChatId,
-      text: `Video call booked\n${name} (${user})\nUser id: ${booking.user_id}\nMinutes: ${booking.minutes}\nStars: ${booking.stars}\nLink: ${link}`,
-    });
-  } catch (e) {
-    await ctx.ops.run("DELETE FROM reminders_sent WHERE key = ?", `vc_admin:${booking.id}`);
-    throw e;
+  return `Video call booked\n${name} (${user})\nUser id: ${booking.user_id}\nMinutes: ${booking.minutes}\nStars: ${booking.stars}\nLink: ${booking.room_link}`;
+}
+
+// Fan and admin notices are recorded separately. A failed send stays unset and the cron tries again,
+// because the live bot does not retry a forwarded update whose copy failed.
+export async function deliverBookingNotices(tg, ops, config, now, { id = null, limit = 20 } = {}) {
+  const rows = id
+    ? [await ops.one("SELECT * FROM video_call_bookings WHERE id = ? AND status = 'paid' AND room_link != ''", Number(id))].filter(Boolean)
+    : await ops.all("SELECT * FROM video_call_bookings WHERE status = 'paid' AND room_link != '' AND (fan_notified_at IS NULL OR admin_notified_at IS NULL) ORDER BY id LIMIT ?", limit);
+  const out = { checked: rows.length, fan: 0, admin: 0, failed: 0 };
+  for (const booking of rows) {
+    if (!booking.fan_notified_at) {
+      try {
+        await tg.call("sendMessage", { chat_id: booking.user_id, text: fanNotice(booking) });
+        await ops.run("UPDATE video_call_bookings SET fan_notified_at = ? WHERE id = ? AND fan_notified_at IS NULL", now, booking.id);
+        out.fan++;
+      } catch { out.failed++; }
+    }
+    if (!booking.admin_notified_at && !config.adminChatId) {
+      await ops.run("UPDATE video_call_bookings SET admin_notified_at = ? WHERE id = ? AND admin_notified_at IS NULL", now, booking.id);
+    } else if (!booking.admin_notified_at) {
+      try {
+        await tg.call("sendMessage", { chat_id: config.adminChatId, text: adminNotice(booking) });
+        await ops.run("UPDATE video_call_bookings SET admin_notified_at = ? WHERE id = ? AND admin_notified_at IS NULL", now, booking.id);
+        out.admin++;
+      } catch { out.failed++; }
+    }
   }
+  return out;
 }
 
 async function handlePaid(msg, ctx) {
@@ -416,26 +432,20 @@ async function handlePaid(msg, ctx) {
     return "videocall: payment mismatch";
   }
   if (booking.status === "refunded" || booking.status === "cancelled") return "videocall: payment closed";
-  let link = booking.room_link;
   if (booking.status === "pending") {
     for (let attempt = 0; attempt < 2; attempt++) {
       const slug = roomSlug();
-      link = `https://meet.jit.si/${slug}`;
       try {
-        const updated = await ctx.ops.run(
+        await ctx.ops.run(
           "UPDATE video_call_bookings SET status = 'paid', telegram_payment_charge_id = ?, room_slug = ?, room_link = ?, paid_at = ?, currency = 'XTR' WHERE id = ? AND status = 'pending'",
-          charge, slug, link, ctx.now, booking.id);
-        if (updated.meta.changes !== 1) {
-          const again = await ctx.ops.one("SELECT * FROM video_call_bookings WHERE id = ?", booking.id);
-          link = again?.room_link || link;
-        }
+          charge, slug, `https://meet.jit.si/${slug}`, ctx.now, booking.id);
         break;
       } catch (e) {
         if (attempt === 1) throw e;
       }
     }
   }
-  await notifyPaid(ctx, booking, link);
+  await deliverBookingNotices(ctx.tg, ctx.ops, ctx.config, ctx.now, { id: booking.id });
   return "videocall: paid";
 }
 

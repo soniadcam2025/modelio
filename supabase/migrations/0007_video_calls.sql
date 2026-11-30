@@ -15,7 +15,9 @@ create table if not exists shakhira.video_call_bookings (
   room_link text not null default '',
   created_at bigint not null,
   paid_at bigint,
-  refunded_at bigint
+  refunded_at bigint,
+  fan_notified_at bigint,
+  admin_notified_at bigint
 );
 create index if not exists video_call_user on shakhira.video_call_bookings (user_id, id);
 alter table shakhira.video_call_bookings enable row level security;

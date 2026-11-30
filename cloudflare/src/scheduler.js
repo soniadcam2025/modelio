@@ -1,6 +1,6 @@
 import { botAllows } from "./bots.js";
 import { syncLiveBot } from "./live.js";
-import { sendDueVideoCallPromos } from "./videocall.js";
+import { deliverBookingNotices, sendDueVideoCallPromos } from "./videocall.js";
 // Send-only automation, run by the Worker's cron trigger. A port of shakhira_bot/scheduler.py.
 // Every part is off until its feature flag is on. A post is claimed before it is sent and is never re-sent
 // after an uncertain result. Media comes from the private R2 library; the old GitHub Actions poster's schedule
@@ -443,6 +443,9 @@ export async function runCycle(tg, ops, config, now, alert, { liveDb = null, bot
     summary.auto_posts_queued = (await queueR2AutoPosts(ops, now, bucket, config.slotTimes, alert, report, config.autopostTestSlot, config.groupChatId)).length;
     summary.autopost = report;
   } else summary.autopost = { off: "Features & settings → Automatic posts from R2 is off" };
+  // Room links for bookings already paid. Retried here because a failed copy is not sent again by the live bot.
+  // Runs while automation is paused: the fan has already paid.
+  summary.video_call_notices = await deliverBookingNotices(tg, ops, config, now);
   if (paused) { summary.paused = true; return summary; }
   // Daily video-call promo (off until an admin enables a destination). One post per destination per IST day.
   summary.video_call_promo = await sendDueVideoCallPromos(tg, ops, config, now);

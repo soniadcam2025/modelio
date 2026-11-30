@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS video_call_bookings (
   room_link TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   paid_at INTEGER,
-  refunded_at INTEGER
+  refunded_at INTEGER,
+  fan_notified_at INTEGER,
+  admin_notified_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS video_call_user ON video_call_bookings (user_id, id);

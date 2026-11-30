@@ -624,9 +624,12 @@ export async function receiveForwardedUpdate(request, env, now = Math.floor(Date
   if (body.length > 200_000 || !(await verifyUpdate(env.UPDATE_SECRET, request.headers, body, now))) return err("Not allowed", 403);
   let update;
   try { update = JSON.parse(body); } catch { return err("Invalid JSON", 400); }
-  const config = loadConfig(env);
   const ops = new Ops(getDB(env), () => now);
-  const tg = new SendOnlyTelegram({ token: env.BOT_TOKEN, previewChatId: config.previewChatId, requirePreview: config.requirePreview });
+  // A token saved under Bots & integrations is used when BOT_TOKEN itself is unset, same as the scheduler.
+  let resolved = env;
+  try { resolved = await effectiveEnv(env, ops); } catch { resolved = env; }
+  const config = loadConfig(resolved);
+  const tg = new SendOnlyTelegram({ token: resolved.BOT_TOKEN, previewChatId: config.previewChatId, requirePreview: config.requirePreview });
   try {
     return json({ result: await handleUpdate(update, { ops, tg, config, now, alert: makeAlert(tg, ops, config, now) }) });
   } catch (e) {
