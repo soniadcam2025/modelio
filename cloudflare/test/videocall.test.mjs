@@ -5,10 +5,10 @@ import { hashPassword } from "../src/auth.js";
 import worker, { receiveVcWebhook, runScheduled } from "../src/index.js";
 import { Ops } from "../src/ops.js";
 import { sendItem, sendQueuedItem } from "../src/scheduler.js";
-import { SendOnlyTelegram, VideoCallTelegram } from "../src/telegram.js";
+import { SendOnlyTelegram, TelegramError, VideoCallTelegram } from "../src/telegram.js";
 import {
   DEFAULT_BUTTON, DEFAULT_PROMO_TEXT, OFFLINE_TEXT, handleVcUpdate, istToUtcHHMM, jitsiLink, parseOtherMinutes,
-  preCheckoutDecision, priceForMinutes, saveVcConfig, validateVcConfig,
+  preCheckoutDecision, priceForMinutes, saveVcConfig, sendDailyVcPromo, validateVcConfig,
 } from "../src/videocall.js";
 import { makeD1 } from "./d1shim.mjs";
 import { JPEG, makeR2, MP4 } from "./r2shim.mjs";
@@ -174,6 +174,18 @@ test("webhook secret is required, and staging preview does not invoice other peo
       method: "POST", headers: { "x-telegram-bot-api-secret-token": SECRET },
       body: JSON.stringify({ pre_checkout_query: { id: "pq", from: { id: 7 }, currency: "XTR", total_amount: 10, invoice_payload: "m:5" } }) }), open, 20);
     assert.equal(calls.at(-1).body.ok, false);
+    const saved = env({ VC_WEBHOOK_SECRET: SECRET, VC_BOT_TOKEN: "999:VIDEO", REQUIRE_PREVIEW: "true" });
+    const savedOps = new Ops(saved.DB);
+    await savedOps.setSetting("preview_chat_id", "42");
+    await saveVcConfig(savedOps, { online: true }, "t", { vcBotUsername: "ShakhiraVideoCallBot" });
+    calls.length = 0;
+    const postSaved = (id) => receiveVcWebhook(new Request(ORIGIN + "/api/vcbot/webhook", {
+      method: "POST", headers: { "x-telegram-bot-api-secret-token": SECRET },
+      body: JSON.stringify({ message: { chat: { id, type: "private" }, from: { id }, text: "/start" } }) }), saved, 20);
+    assert.equal((await postSaved(7)).status, 200);
+    assert.equal(calls.length, 0, "a stranger is still ignored when the preview chat is only saved in settings");
+    assert.equal((await postSaved(42)).status, 200);
+    assert.match(calls[0].body.text, /Choose how long/);
   } finally { globalThis.fetch = real; }
 });
 
@@ -216,6 +228,52 @@ test("daily promo is off until switched on, posts once per day to the channel an
   } finally { globalThis.fetch = real; }
   assert.equal(tests.length, 2, "a test post sends even while the daily switches are off");
   assert.ok(tests.every((m) => m.text === "Hello fans"));
+});
+
+test("an uncertain promo stays claimed, and a refused promo can be retried", async () => {
+  const now = Date.UTC(2026, 10, 30, 15, 30, 20) / 1000;
+  const ops = new Ops(makeD1(), () => now);
+  await saveVcConfig(ops, { promo: { channel_enabled: true, group_enabled: false, time_ist: "21:00" } }, "admin", { vcBotUsername: "ShakhiraVideoCallBot" });
+  const config = { publicChannel: "@yourshakhira", groupChatId: "-100555", requirePreview: false, vcBotUsername: "ShakhiraVideoCallBot" };
+  let mode = "uncertain";
+  const calls = [];
+  const tg = { call: async (_m, p) => {
+    calls.push(p);
+    if (mode === "uncertain") throw new TelegramError("sendMessage: network error", { uncertain: true });
+    throw new TelegramError("sendMessage: chat not found", { code: 400 });
+  } };
+  assert.equal((await sendDailyVcPromo(tg, ops, config, now)).results.public, "uncertain");
+  assert.equal((await sendDailyVcPromo(tg, ops, config, now + 60)).results.public, "already sent");
+  assert.equal(calls.length, 1, "a lost response is not posted again inside the window");
+  mode = "fail";
+  assert.equal((await sendDailyVcPromo(tg, ops, config, now + 86400)).results.public, "failed");
+  assert.equal((await sendDailyVcPromo(tg, ops, config, now + 86400 + 60)).results.public, "failed");
+  assert.equal(calls.length, 3, "a definite refusal releases the claim");
+});
+
+test("a mismatched payment retries the notification that did not go out", async () => {
+  const ops = new Ops(makeD1(), () => 50);
+  const cfg = validateVcConfig({ online: true });
+  let failAdmin = true;
+  const calls = [];
+  const tg = { call: async (m, p) => {
+    calls.push({ m, p });
+    if (failAdmin && String(p.chat_id) === "999") throw new Error("admin chat unreachable");
+    return {};
+  } };
+  const paid = { message: { chat: { id: 5, type: "private" }, from: { id: 5, first_name: "Asha", username: "asha" },
+    successful_payment: { currency: "XTR", total_amount: 99, invoice_payload: "m:10", telegram_payment_charge_id: "chg_bad" } } };
+  const ctx = { ops, tg, config: { requirePreview: false, adminChatId: "999" }, now: 50, vc: cfg };
+  await assert.rejects(() => handleVcUpdate(paid, ctx), /unreachable/);
+  failAdmin = false;
+  assert.equal((await handleVcUpdate(paid, ctx)).status, "needs_review");
+  const rows = await ops.all("SELECT * FROM vc_bookings");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "needs_review");
+  assert.equal(Number(rows[0].fan_notified), 1);
+  assert.equal(Number(rows[0].admin_notified), 1);
+  assert.equal(calls.filter((c) => c.m === "sendMessage" && String(c.p.chat_id) === "5").length, 1);
+  assert.equal(calls.filter((c) => c.m === "sendMessage" && String(c.p.chat_id) === "999").length, 2);
 });
 
 test("admin can edit prices, register only the video-call webhook, list bookings and refund", async () => {

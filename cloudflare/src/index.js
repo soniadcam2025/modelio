@@ -670,6 +670,8 @@ export async function receiveVcWebhook(request, env, now = Math.floor(Date.now()
   let db;
   try { db = getDB(env); } catch (e) { return err("Dashboard is not configured: " + e.message, 503); }
   const ops = new Ops(db, () => now);
+  // Dashboard Settings can store the staging preview chat when PREVIEW_CHAT_ID is unset.
+  env = await effectiveEnv(env, ops);
   return handleVcWebhook({ request, env, ops, config: loadConfig(env), now });
 }
 

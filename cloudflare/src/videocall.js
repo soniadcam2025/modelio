@@ -5,7 +5,7 @@
 import { constantTimeEqual } from "./auth.js";
 import { OpsError } from "./ops.js";
 import { dueSlots, targetChat } from "./scheduler.js";
-import { VideoCallTelegram } from "./telegram.js";
+import { TelegramError, VideoCallTelegram } from "./telegram.js";
 
 export const VC_CONFIG_KEY = "vc:config";
 export const OFFLINE_TEXT = "I'm offline right now, back soon 💋";
@@ -246,11 +246,21 @@ async function onPaid(tg, ops, config, cfg, msg, now, makeLink) {
   const charge = String(pay.telegram_payment_charge_id || "");
   if (!charge) throw new Error("successful_payment without a charge id");
   if (!minutes || pay.currency !== "XTR" || Number(pay.total_amount) !== expected) {
-    const ins = await ops.run("INSERT INTO vc_bookings (user_id, username, first_name, minutes, stars, charge_id, link, status, created_at) VALUES (?, ?, ?, ?, ?, ?, '', 'needs_review', ?) ON CONFLICT(charge_id) DO NOTHING",
-      from.id, String(from.username || ""), String(from.first_name || "").slice(0, 100), minutes || 0, Number(pay.total_amount) || 0, charge, now);
-    if (ins.meta.changes === 1) {
-      await tg.call("sendMessage", { chat_id: chatId, text: "I received a payment that doesn't match a current price. An admin will review it." });
-      if (config.adminChatId) await tg.call("sendMessage", { chat_id: config.adminChatId, text: `Video call payment needs review\nUser id: ${from.id}\nStars: ${pay.total_amount}` });
+    await ops.run("INSERT INTO vc_bookings (user_id, username, first_name, minutes, stars, charge_id, link, status, created_at) VALUES (?, ?, ?, ?, ?, ?, '', 'needs_review', ?) ON CONFLICT(charge_id) DO NOTHING",
+      from.id, String(from.username || "").slice(0, 64), String(from.first_name || "").slice(0, 100), minutes || 0, Number(pay.total_amount) || 0, charge, now);
+    const review = await ops.one("SELECT * FROM vc_bookings WHERE charge_id = ?", charge);
+    // A later delivery of the same charge must finish any notification the first attempt lost.
+    if (review && review.status === "needs_review") {
+      if (!Number(review.fan_notified)) {
+        await tg.call("sendMessage", { chat_id: chatId, text: "I received a payment that doesn't match a current price. An admin will review it." });
+        await ops.run("UPDATE vc_bookings SET fan_notified = 1 WHERE id = ?", review.id);
+      }
+      if (!Number(review.admin_notified)) {
+        if (config.adminChatId && (!config.requirePreview || String(config.adminChatId) === String(config.previewChatId))) {
+          await tg.call("sendMessage", { chat_id: config.adminChatId, text: `Video call payment needs review\nUser id: ${from.id}\nStars: ${pay.total_amount}` });
+        }
+        await ops.run("UPDATE vc_bookings SET admin_notified = 1 WHERE id = ?", review.id);
+      }
     }
     return { status: "needs_review" };
   }
@@ -259,7 +269,7 @@ async function onPaid(tg, ops, config, cfg, msg, now, makeLink) {
     from.id, String(from.username || "").slice(0, 64), String(from.first_name || "").slice(0, 100), minutes, expected, charge, link, now);
   const row = await ops.one("SELECT * FROM vc_bookings WHERE charge_id = ?", charge);
   await clearAwait(ops, from.id);
-    if (!Number(row.fan_notified)) {
+  if (!Number(row.fan_notified)) {
     await tg.call("sendMessage", { chat_id: chatId, text: fanText(row.minutes, row.link) });
     await ops.run("UPDATE vc_bookings SET fan_notified = 1 WHERE id = ?", row.id);
     console.log("vc_booked", JSON.stringify({ user_id: from.id, minutes: row.minutes, stars: row.stars }));
@@ -361,8 +371,14 @@ export async function sendDailyVcPromo(tg, ops, config, now) {
       await tg.call("sendMessage", promoMessage(vc, chat));
       results[target] = "sent";
     } catch (e) {
-      await ops.run("DELETE FROM auto_paid_runs WHERE slot = ?", key);
-      results[target] = "failed";
+      // A lost response may already have posted. Keep the claim so the next minute does not post again.
+      // A definite refusal (the message did not go out) releases the claim for a retry inside the window.
+      if (e instanceof TelegramError && e.uncertain) {
+        results[target] = "uncertain";
+      } else {
+        await ops.run("DELETE FROM auto_paid_runs WHERE slot = ?", key);
+        results[target] = "failed";
+      }
     }
   }
   return { slot, results };
