@@ -48,15 +48,27 @@ In `fetch(request, env)`, make these changes:
    ctx.waitUntil(forwardCopy(env, raw));
    ```
 
-Nothing else in the bot changes: payments, `/status`, trials, the 49 ⭐ / 499 ⭐ prices and the cron all stay the same.
+VIP payments, `/status`, trials, the 49 ⭐ / 499 ⭐ prices and the cron stay the same. Video-call payloads (`vc:`) are the exception in section 3b.
 
 ## 3. Update types Telegram sends (only if you want join requests and reactions)
 
 The bot receives only the update types listed in its webhook's `allowed_updates`. To add `chat_join_request` and `message_reaction_count`, its webhook is set again with the **same URL and secret token** and a longer list. This is a production change, done once, by Claude after approval:
 
 ```
-allowed_updates = ["message", "pre_checkout_query", "chat_member", "chat_join_request", "message_reaction_count"]
+allowed_updates = ["message", "callback_query", "pre_checkout_query", "chat_member", "chat_join_request", "message_reaction_count"]
 ```
+
+`callback_query` is required for the video-call duration buttons. Video-call invoices use a payload that starts with `vc:`.
+
+## 3b. Video-call payments (only if that feature is switched on)
+
+The dashboard Worker answers video-call buttons and Stars checkouts itself. The live bot must leave those alone, because Telegram accepts only one answer:
+
+- If `callback_data` starts with `vc:`, do not call `answerCallbackQuery`.
+- If `invoice_payload` starts with `vc:`, do not call `answerPreCheckoutQuery`.
+- Forward the update as usual (section 2), including `successful_payment` messages (they arrive as `message`).
+
+VIP invoices and every other callback stay on the live bot. The promo post itself does not need this: the admin Worker sends it.
 
 ## 4. Rollout and rollback
 

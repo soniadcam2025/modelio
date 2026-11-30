@@ -10,6 +10,7 @@ import { handleUpdate, verifyUpdate } from "./updates.js";
 import { FEATURES, JOIN_POLICIES, Ops, OpsError, TARGETS } from "./ops.js";
 import { queueManualAutoPost, readAutopost, runCycle, sendItem, sendQueuedItem } from "./scheduler.js";
 import { SendOnlyTelegram } from "./telegram.js";
+import { refundVideoCall, saveVideoCallSettings, sendVideoCallTest, videoCallDashboard } from "./videocall.js";
 import { AdminAccount, AuthCheckError, PASSWORD_HASH_KEY, SESSIONS_AFTER_KEY } from "./account.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import BUNDLED_ASSETS from "./assets.generated.js";
@@ -534,6 +535,17 @@ function routes() {
   add("GET", "/api/settings/paid-media", async (c) => json(await c.ops.paidMediaConfig()));
   add("PUT", "/api/settings/paid-media", async (c) => json(await c.ops.setPaidMediaConfig(await body(c.request), c.actor)));
 
+  add("GET", "/api/video-calls", async (c) => json(await videoCallDashboard(c.ops)));
+  add("PUT", "/api/video-calls/settings", async (c) => json(await saveVideoCallSettings(c.ops, await body(c.request), c.actor)));
+  add("POST", "/api/video-calls/promo/test", async (c) => {
+    const tg = new SendOnlyTelegram({ token: c.env.BOT_TOKEN, previewChatId: c.config.previewChatId, requirePreview: c.config.requirePreview });
+    return json(await sendVideoCallTest(tg, c.ops, c.config, c.actor));
+  });
+  add("POST", "/api/video-calls/(\\d+)/refund", async (c, m) => {
+    const tg = new SendOnlyTelegram({ token: c.env.BOT_TOKEN, previewChatId: c.config.previewChatId, requirePreview: c.config.requirePreview });
+    return json(await refundVideoCall(tg, c.ops, m[1], c.actor, c.ops.now()));
+  });
+
   return r;
 }
 const ROUTES = routes();
@@ -612,9 +624,12 @@ export async function receiveForwardedUpdate(request, env, now = Math.floor(Date
   if (body.length > 200_000 || !(await verifyUpdate(env.UPDATE_SECRET, request.headers, body, now))) return err("Not allowed", 403);
   let update;
   try { update = JSON.parse(body); } catch { return err("Invalid JSON", 400); }
-  const config = loadConfig(env);
   const ops = new Ops(getDB(env), () => now);
-  const tg = new SendOnlyTelegram({ token: env.BOT_TOKEN, previewChatId: config.previewChatId, requirePreview: config.requirePreview });
+  // A token saved under Bots & integrations is used when BOT_TOKEN itself is unset, same as the scheduler.
+  let resolved = env;
+  try { resolved = await effectiveEnv(env, ops); } catch { resolved = env; }
+  const config = loadConfig(resolved);
+  const tg = new SendOnlyTelegram({ token: resolved.BOT_TOKEN, previewChatId: config.previewChatId, requirePreview: config.requirePreview });
   try {
     return json({ result: await handleUpdate(update, { ops, tg, config, now, alert: makeAlert(tg, ops, config, now) }) });
   } catch (e) {

@@ -39,6 +39,49 @@ shared with the Python version (`dashboard/static`).
 - Cron triggers take about 10–15 minutes to start after the first deploy.
 - The dashboard frontend is bundled into the script by `build.mjs`. A separate static-asset upload is not used, because it fails behind proxies that rewrite the Authorization header.
 
+## Video calls
+
+Paid one-to-one video calls are booked in a private chat with the bot and paid with Telegram Stars. Nothing is posted or sold until an admin turns it on in **Video calls**.
+
+The daily promo (default text below) can go to the public channel and the free group. Each destination has its own switch, **off** by default. The post time is once a day in IST (default **10:00**). A run up to 15 minutes late still posts once that day. **Send test post now** does not use up that slot. The button is `📞 Video Call with me` and opens `https://t.me/<BOT_USERNAME>?start=vc`.
+
+```
+Hey dear lovers,
+Are you ready to live with me one 2 one here?
+I am very much passionate to see you in call.
+To make Video call Click here below
+```
+
+`/start vc` offers the preset lengths (default 5 min = 10 ⭐, 10 min = 20 ⭐, 30 min = 60 ⭐) and **Other** (default 2 ⭐ per minute, 1–120). Prices, the lengths, and the Other limits are saved in the database (`settings` key `videocall`), not in the Worker vars. They must be positive whole numbers.
+
+While **Offline** (the default), the bot replies `I'm offline right now, back soon 💋` and will not send an invoice. `pre_checkout_query` is rejected as well. After a successful Stars payment the fan and `ADMIN_CHAT_ID` both receive the same `https://meet.jit.si/…` room (24 random letters and digits). Each notice is remembered on its own. If Telegram does not accept one of them, the per-minute cron sends it again, including while automation is paused. The dashboard lists every booking and can refund it with `refundStarPayment`. A token saved under Bots & integrations is used for these replies when `BOT_TOKEN` is not set on the Worker. In preview mode, checkout and button answers are sent only for the preview chat.
+
+No new secrets or vars. These existing ones are used (leave them empty in git; set real values only in the Cloudflare dashboard):
+
+| Name | Role for video calls |
+|---|---|
+| `BOT_TOKEN` | Sends the promo, the invoice, the room link and the refund. Already a secret. |
+| `BOT_USERNAME` | Builds the `t.me` button. Default `ShakhiraVIPBot`. |
+| `PUBLIC_CHANNEL` | Promo destination when the channel switch is on. |
+| `GROUP_CHAT_ID` | Promo destination when the group switch is on. Empty or not a `-100…` id: the group promo does nothing. |
+| `ADMIN_CHAT_ID` | Receives the booking notice (name, username, minutes, stars, link). |
+| `REQUIRE_PREVIEW` / `PREVIEW_CHAT_ID` | Staging lock. With a preview chat, promos and invoices go only there. |
+
+Invoices use `sendInvoice` with `currency: "XTR"` and an empty `provider_token`. `createInvoiceLink` is allowed for the same Stars fields; the chat flow uses `sendInvoice`.
+
+The live bot is still the only webhook. It must forward `callback_query` and `pre_checkout_query`, and it must **not** answer invoices or buttons whose payload starts with `vc:`. See `LIVE_BOT_INTEGRATION.md`.
+
+### Migration (before deploying this Worker)
+
+D1 (only if this Worker is still on D1 rather than Supabase):
+
+```bash
+npx wrangler d1 migrations apply shakhira-staging --remote
+npx wrangler d1 migrations apply shakhira-prod --remote   # only if that database exists
+```
+
+Supabase (production `shakhira-prod` and staging `shakhira-staging`): run `supabase/migrations/0007_video_calls.sql` in the SQL editor. It creates `shakhira.video_call_bookings`. Apply it **before** deploying the Worker that backs up that table.
+
 ## Deploy staging
 
 The token needs Account → Workers Scripts: Edit and **D1: Edit**.

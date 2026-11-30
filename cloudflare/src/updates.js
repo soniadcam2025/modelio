@@ -1,6 +1,9 @@
 // Handles COPIES of Telegram updates forwarded by the live bot (shakhira-vip-bot) through a Cloudflare service
 // binding. This Worker never receives updates from Telegram itself: there is still exactly one webhook receiver.
 // Same behaviour as shakhira_bot/features.py: join requests, reaction counts, discussion-group moderation, profiles.
+// Video-call bookings (src/videocall.js) also run from these copies.
+
+import { handleVideoCallUpdate } from "./videocall.js";
 
 export const STRIKE_WINDOW = 7 * 86400;
 export const STRIKES_BEFORE_MUTE = 3;
@@ -57,8 +60,17 @@ const reactionKey = (t) => t?.emoji || (t?.custom_emoji_id ? `custom:${t.custom_
 // Returns a short description of what was done (for logs and tests).
 export async function handleUpdate(update, { ops, tg, config, now, alert = async () => {} }) {
   if (!Number.isSafeInteger(update?.update_id)) return "invalid";
+  const ctx = { ops, tg, config, now, alert };
   const fresh = await ops.run("INSERT INTO forwarded_updates (update_id, received_at) VALUES (?, ?) ON CONFLICT DO NOTHING", update.update_id, now);
-  if (fresh.meta.changes !== 1) return "duplicate";
+  if (fresh.meta.changes !== 1) {
+    // A payment retry must still deliver the room if the first copy saved the booking and then failed to message.
+    const payload = update?.message?.successful_payment?.invoice_payload || update?.pre_checkout_query?.invoice_payload;
+    if (typeof payload === "string" && payload.startsWith("vc:")) {
+      const again = await handleVideoCallUpdate(update, ctx);
+      if (again) return again;
+    }
+    return "duplicate";
+  }
 
   // Profiles: people who talk to the bot privately.
   const msg = update.message;
@@ -67,6 +79,9 @@ export async function handleUpdate(update, { ops, tg, config, now, alert = async
     const source = text.startsWith("/start ") ? text.slice(7).trim().slice(0, 64) : "";
     await ops.touchProfile(msg.from.id, msg.from.username || "", msg.from.first_name || "", source, now);
   }
+
+  const videoCall = await handleVideoCallUpdate(update, ctx);
+  if (videoCall) return videoCall;
 
   // Join requests.
   const req = update.chat_join_request;
