@@ -296,12 +296,13 @@ The dashboard worker posts to the channel and the free group with the **main** b
 
 **Plain variable:** `VC_BOT_USERNAME` (default `ShakhiraVideoCallBot`). The worker already uses `BOT_TOKEN` (main bot), `ADMIN_CHAT_ID` and `GROUP_CHAT_ID`.
 
-**Database.** There is no KV namespace. Promo text, prices, the online switch and the spoiler switch are rows in the existing `settings` table. Bookings need a new table:
+**Database.** There is no KV namespace. Promo text, prices, the online switch and the spoiler switch are rows in the existing `settings` table. There is no `vc:config` row in production, and a missing row stays **Offline** with public, VIP and group promo all off.
 
-1. Supabase (this is the live database): run `supabase/migrations/0007_video_calls.sql` in the SQL editor on **shakhira-staging** and **shakhira-prod**.
-2. D1, only if that database is still in use: `npx wrangler d1 migrations apply <database> --remote` so `cloudflare/migrations/0008_video_calls.sql` is applied.
+Bookings use `vc_bookings` and `vc_sessions` from `supabase/migrations/0007_video_calls.sql` (already applied on production on 2 Dec 2026). Slot lock and the gated join link need **another** migration that has **not** been applied: `supabase/migrations/0008_vc_slots.sql` (D1 copy: `cloudflare/migrations/0009_vc_slots.sql`). Apply that SQL yourself before deploying this worker. Do not turn **Online now** or any promo switch on as part of the migration.
 
-Then deploy the worker (staging first). In the dashboard open **Video calls** and press **Register video-call webhook**. Daily promo and **Online now** stay off until you turn them on. **Send media as spoiler** (Features & settings) is on until you turn it off.
+The promo, once a switch is on, can go to the public channel, the VIP channel (`VIP_CHANNEL_ID`), and the free group (`GROUP_CHAT_ID`, production group `-1006003306466` when that variable is set to it). Each price button opens a private chat with `@ShakhiraVideoCallBot`. The call link is sent only in that private chat, after payment, and it opens a worker page that checks the booking before revealing a call room. Defaults: 10 Stars / 10 minutes, 30 Stars / 40 minutes, 90 Stars / 100 minutes, every 24 hours.
+
+Then deploy the worker (staging first). In the dashboard open **Video calls** and press **Register video-call webhook**. Promo switches and **Online now** stay off until you turn them on. **Send media as spoiler** (Features & settings) is on until you turn it off.
 
 ## Tests
 
