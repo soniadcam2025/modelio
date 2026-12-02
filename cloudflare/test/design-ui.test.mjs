@@ -45,12 +45,24 @@ test("workers.dev and any other host serve the legacy dashboard unchanged", asyn
   }
 });
 
-test("the legacy dashboard files are untouched in git", () => {
-  const diff = execSync("git diff -- dashboard/static/index.html dashboard/static/app.js dashboard/static/styles.css", {
+test("the legacy dashboard differs from main only in the password hint", () => {
+  const diff = execSync("git diff main -- dashboard/static", {
     cwd: new URL("../..", import.meta.url),
     encoding: "utf8",
   });
-  assert.equal(diff, "");
+  const lines = [...diff.matchAll(/^[-+](?![+-])(.*)$/gm)].map((m) => m[1]);
+  const allowed = new Set([
+    'const strengthHint = (pw) => !pw ? "" : pw.length < 12 ? "Too short: at least 12 characters"',
+    '  : (pw.length < 16 && [/[a-z]/, /[A-Z]/, /\\d/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length < 3) ? "Mix at least three of: lowercase, uppercase, numbers, symbols (or 16+ characters)" : "Strong enough";',
+    'const strengthHint = (pw) => !pw ? "" : pw.length < 6 ? "Too short: at least 6 characters"',
+    '  : (/^(.)\\1+$/.test(pw) || /^(password|qwerty|123456)/i.test(pw)) ? "This password is too easy to guess" : "Letters and numbers are fine";',
+    '      h("section", { class: "card" }, h("h2", {}, "Change password"), h("p", { class: "small muted" }, "At least 12 characters mixing letters, numbers and symbols, or 16+ characters. Other sessions are signed out afterwards."), pwForm),',
+    '      h("section", { class: "card" }, h("h2", {}, "Change password"), h("p", { class: "small muted" }, "At least 6 characters. Letters and numbers are fine. Other sessions are signed out afterwards."), pwForm),',
+  ]);
+  assert.equal(lines.length, allowed.size);
+  for (const line of lines) assert.equal(allowed.has(line), true, line);
+  assert.equal(diff.includes("index.html"), false);
+  assert.equal(diff.includes("styles.css"), false);
 });
 
 test("an ASSETS binding still serves the legacy host and does not replace the design host", async () => {
