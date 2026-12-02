@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { hashPassword } from "../src/auth.js";
@@ -7,8 +8,8 @@ import { Ops } from "../src/ops.js";
 import { sendItem, sendQueuedItem } from "../src/scheduler.js";
 import { SendOnlyTelegram, TelegramError, VideoCallTelegram } from "../src/telegram.js";
 import {
-  DEFAULT_PROMO_TEXT, OFFLINE_TEXT, handleVcHostJoin, handleVcJoin, handleVcUpdate, istToUtcHHMM, jitsiLink, normalizeVcConfig,
-  parseOtherMinutes, preCheckoutDecision, priceForMinutes, promoUtcTimes, saveVcConfig, sendDailyVcPromo, validateVcConfig,
+  DEFAULT_PROMO_TEXT, OFFLINE_TEXT, handleVcHostJoin, handleVcJoin, handleVcUpdate, istToUtcHHMM, jitsiLink, loadVcConfig, normalizeVcConfig,
+  parseOtherMinutes, preCheckoutDecision, priceForMinutes, promoUtcTimes, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, validateVcConfig,
 } from "../src/videocall.js";
 import { makeD1 } from "./d1shim.mjs";
 import { JPEG, makeR2, MP4 } from "./r2shim.mjs";
@@ -72,7 +73,11 @@ test("pricing uses presets first, then the per-minute rate, and rejects bad numb
   assert.equal(switched.online, true);
   assert.equal(switched.promo.vip_enabled, true);
   assert.equal(switched.promo.interval_hours, 4);
-  assert.throws(() => validateVcConfig({ promo: { interval_hours: 6 } }), /4, 12 or 24/);
+  assert.throws(() => validateVcConfig({ promo: { interval_hours: 6 } }), /1, 4, 12 or 24/);
+  assert.equal(validateVcConfig({ promo: { interval_hours: 1 } }).promo.interval_hours, 1);
+  assert.equal(validateVcConfig({ promo: { interval_hours: 1 } }).online, false);
+  assert.equal(validateVcConfig({ promo: { interval_hours: 1 } }).promo.channel_enabled, false);
+  assert.equal(promoUtcTimes("20:40", 1).length, 24);
   const custom = validateVcConfig({ min_minutes: "5", max_minutes: 10, other_stars_per_minute: 3, presets: [{ minutes: 5, stars: 11 }] });
   assert.equal(priceForMinutes(custom, 5), 11, "a preset wins over minutes × rate");
   assert.equal(priceForMinutes(custom, 6), 18);
@@ -702,4 +707,397 @@ test("automated photos, videos and albums are spoilers on every destination; the
   const sim2 = new SendOnlyTelegram({});
   await sendQueuedItem(sim2, ops, { ...config }, item2.id, 10);
   assert.equal(sim2.simulated[0].params.has_spoiler, undefined);
+});
+
+const LIVE_PRESETS = [{ minutes: 5, stars: 1 }, { minutes: 10, stars: 10 }, { minutes: 40, stars: 30 }, { minutes: 100, stars: 90 }];
+const vcChats = () => ({ publicChannel: "@yourshakhira", vipChannelId: "-1001234567890", groupChatId: "-100555", requirePreview: false, vcBotUsername: "ShakhiraVideoCallBot" });
+const withMedia = (config, bucket) => { Object.defineProperty(config, "media", { value: bucket, enumerable: false }); return config; };
+function recordingTg() {
+  const calls = [];
+  const tg = new SendOnlyTelegram({ token: "123:MAIN", fetchImpl: async (url, init) => {
+    const method = String(url).split("/").pop();
+    let params;
+    if (init?.body instanceof FormData) {
+      params = {};
+      for (const [k, v] of init.body.entries()) params[k] = typeof v === "string" ? v : { size: v.size, name: v.name };
+    } else params = JSON.parse(init.body);
+    calls.push({ method, params });
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 5000 + calls.length } }));
+  }});
+  return { tg, calls };
+}
+const promoBody = (over = {}, promo = {}) => ({
+  online: false, bot_username: "ShakhiraVideoCallBot", min_minutes: 1, max_minutes: 120, other_stars_per_minute: 2,
+  presets: LIVE_PRESETS, promo: { channel_enabled: true, group_enabled: false, vip_enabled: false, interval_hours: 4, time_ist: "20:40", text: PROMO_TEXT, ...promo }, ...over,
+});
+
+test("an already-online config keeps the clock schedule and does not arm the new promo timer", async () => {
+  const slot = Date.UTC(2026, 11, 2, 15, 10, 20) / 1000; // 20:40 IST
+  const ops = new Ops(makeD1(), () => slot);
+  const stored = { online: true, presets: LIVE_PRESETS, promo: { channel_enabled: true, group_enabled: false, vip_enabled: false, interval_hours: 4, time_ist: "20:40", text: PROMO_TEXT } };
+  await ops.setSetting("vc:config", JSON.stringify(stored));
+  const config = vcChats();
+  const calls = [];
+  const tg = { call: async (m, p) => { calls.push({ m, p }); return { message_id: calls.length }; }, upload: async () => { throw new Error("legacy promo must stay a text message"); } };
+  assert.equal((await sendDailyVcPromo(tg, ops, config, Date.UTC(2026, 11, 2, 16, 0, 20) / 1000)).skipped, "waiting");
+  assert.equal(calls.length, 0);
+  assert.equal(JSON.parse(await ops.getSetting("vc:config")).online_since, undefined, "reading the config must not record a toggle");
+  const sent = await sendDailyVcPromo(tg, ops, config, slot);
+  assert.equal(sent.results.public, "sent");
+  assert.match(sent.slot, /^\d{8}T\d{4}Z$/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].m, "sendMessage");
+  assert.equal(calls[0].p.chat_id, "@yourshakhira");
+  assert.equal(calls[0].p.has_spoiler, undefined);
+  const after = JSON.parse(await ops.getSetting("vc:config"));
+  assert.equal(after.online, true);
+  assert.equal(after.online_since, undefined);
+  assert.equal(after.promo_deletes, undefined);
+  assert.equal((await sendDailyVcPromo(tg, ops, config, slot + 15 * 60)).results.public, "already sent");
+  assert.equal(calls.length, 1, "a promo sent before the new schedule is not deleted");
+  assert.equal((await sendDailyVcPromo(tg, ops, config, slot + 3 * 3600)).skipped, "waiting");
+  assert.equal(JSON.parse(await ops.getSetting("vc:config")).online, true, "already being online is not a 3-hour timer");
+});
+
+test("switching the current Online session off stops the clock, and the next on uses the new schedule", async () => {
+  const slot = Date.UTC(2026, 11, 2, 15, 10, 20) / 1000;
+  let now = slot;
+  const ops = new Ops(makeD1(), () => now);
+  await ops.setSetting("vc:config", JSON.stringify({ online: true, presets: LIVE_PRESETS, promo: { channel_enabled: true, group_enabled: false, vip_enabled: false, interval_hours: 4, time_ist: "20:40", text: PROMO_TEXT } }));
+  const config = vcChats();
+  const { tg, calls } = recordingTg();
+  assert.equal((await sendDailyVcPromo(tg, ops, config, slot)).results.public, "sent");
+  assert.equal(calls[0].method, "sendMessage");
+  now = slot + 60;
+  await saveVcConfig(ops, promoBody({ online: false }), "admin", config, { tg });
+  const off = await loadVcConfig(ops, config);
+  assert.equal(off.online, false);
+  assert.equal(off.online_since, null);
+  assert.equal(off.promo_schedule, "anchored");
+  assert.equal(off.presets[0].stars, 1);
+  const nextClock = slot + 4 * 3600;
+  now = nextClock;
+  assert.equal((await sendDailyVcPromo(tg, ops, config, nextClock)).skipped, "offline");
+  assert.equal(calls.filter((c) => c.method.startsWith("send")).length, 1);
+  const T = nextClock + 25 * 60;
+  now = T;
+  await saveVcConfig(ops, promoBody({ online: true }, { interval_hours: 1 }), "admin", config, { tg });
+  assert.equal(calls.filter((c) => c.method.startsWith("send")).length, 2, "the next off-to-on sends one instant promo");
+  assert.equal((await loadVcConfig(ops, config)).online_since, T);
+  await sendDailyVcPromo(tg, ops, config, T + 20 * 60);
+  assert.equal(calls.filter((c) => c.method.startsWith("send")).length, 2, "the instant promo is not repeated before the interval");
+  await sendDailyVcPromo(tg, ops, config, T + 3600);
+  assert.equal(calls.filter((c) => c.method.startsWith("send")).length, 3);
+  await sendDailyVcPromo(tg, ops, config, T + 3 * 3600);
+  assert.equal((await loadVcConfig(ops, config)).online, false);
+  assert.equal(calls.filter((c) => c.method.startsWith("send")).length, 3, "auto-off runs before the repeat that lands on the 3-hour mark");
+});
+
+test("turning Online on sends one instant promo, then repeats from that time, deletes after 15 minutes, and turns off after 3 hours", async () => {
+  const T = Date.UTC(2026, 11, 2, 16, 0, 0) / 1000; // not on the 20:40 IST grid
+  let now = T;
+  const ops = new Ops(makeD1(), () => now);
+  const config = vcChats();
+  const { tg, calls } = recordingTg();
+  await saveVcConfig(ops, promoBody({ online: false }, { interval_hours: 1 }), "admin", config);
+  await saveVcConfig(ops, promoBody({ online: true }, { interval_hours: 1, group_enabled: true, vip_enabled: false }), "admin", config, { tg });
+  assert.deepEqual(calls.map((c) => c.method), ["sendMessage", "sendMessage"]);
+  assert.deepEqual(calls.map((c) => c.params.chat_id).sort(), ["-100555", "@yourshakhira"]);
+  for (const c of calls) {
+    assert.equal(c.params.caption, undefined);
+    assert.equal(c.params.text, PROMO_TEXT);
+    assert.equal(c.params.has_spoiler, undefined);
+    const buttons = JSON.parse(JSON.stringify(c.params.reply_markup)).inline_keyboard.flat();
+    assert.deepEqual(buttons.map((b) => b.text), ["1⭐️/5minutes", "10⭐️/10minutes😊", "30⭐️/40minutes☺️", "90⭐️/100minutes🥳"]);
+    assert.ok(buttons.every((b) => b.url.startsWith("https://t.me/ShakhiraVideoCallBot?start=m") && !b.callback_data));
+  }
+  assert.equal(calls.some((c) => ["999", "5"].includes(String(c.params.chat_id))), false);
+  const armed = await loadVcConfig(ops, config);
+  assert.equal(armed.online_since, T);
+  assert.equal(armed.promo_schedule, "anchored");
+  assert.equal(armed.promo_deletes.length, 2);
+  assert.equal(armed.promo_deletes[0].delete_at, T + 15 * 60);
+  await sendDailyVcPromo(tg, ops, config, T + 60);
+  assert.equal(calls.length, 2, "the instant promo is not sent again");
+  now = T + 15 * 60 - 1;
+  await sendDailyVcPromo(tg, ops, config, now);
+  assert.equal(calls.filter((c) => c.method === "deleteMessage").length, 0);
+  now = T + 15 * 60;
+  await sendDailyVcPromo(tg, ops, config, now);
+  const deleted = calls.filter((c) => c.method === "deleteMessage");
+  assert.equal(deleted.length, 2);
+  assert.deepEqual(deleted.map((c) => c.params.message_id).sort(), [5001, 5002]);
+  assert.deepEqual(deleted.map((c) => String(c.params.chat_id)).sort(), ["-100555", "@yourshakhira"]);
+  now = T + 3600;
+  await sendDailyVcPromo(tg, ops, config, now);
+  const scheduled = calls.filter((c) => c.method === "sendMessage");
+  assert.equal(scheduled.length, 4, "one repeat to each ticked chat at toggle + 1 hour");
+  now = T + 3600 + 60;
+  await sendDailyVcPromo(tg, ops, config, now);
+  assert.equal(calls.filter((c) => c.method === "sendMessage").length, 4, "the same anchored slot is not posted twice");
+  const clock = Date.UTC(2026, 11, 2, 15, 10, 20) / 1000;
+  await sendDailyVcPromo(tg, ops, config, clock);
+  assert.equal(calls.filter((c) => c.method === "sendMessage").length, 4, "First time no longer schedules repeats");
+  now = T + 3 * 3600 - 1;
+  await sendDailyVcPromo(tg, ops, config, now);
+  assert.equal((await loadVcConfig(ops, config)).online, true);
+  now = T + 3 * 3600;
+  const off = await sendDailyVcPromo(tg, ops, config, now);
+  assert.equal(off.skipped, "auto-off");
+  const closed = await loadVcConfig(ops, config);
+  assert.equal(closed.online, false);
+  assert.equal(closed.online_since, null);
+  assert.equal(closed.promo_schedule, "anchored");
+  assert.equal(preCheckoutDecision(closed, { currency: "XTR", total_amount: 10, invoice_payload: "m:10" }).ok, false);
+  assert.equal(calls.filter((c) => c.method === "sendMessage").length, 4, "the post that would land on the 3-hour mark is not sent");
+});
+
+test("manual off clears the 3-hour timer, stops later promos, and still deletes the promo already sent", async () => {
+  const T = Date.UTC(2026, 11, 2, 16, 0, 0) / 1000;
+  let now = T;
+  const ops = new Ops(makeD1(), () => now);
+  const config = vcChats();
+  const { tg, calls } = recordingTg();
+  await saveVcConfig(ops, promoBody({ online: true }, { interval_hours: 1 }), "admin", config, { tg });
+  assert.equal(calls.length, 1);
+  now = T + 10 * 60;
+  await saveVcConfig(ops, promoBody({ online: false }, { interval_hours: 1 }), "admin", config, { tg });
+  const off = await loadVcConfig(ops, config);
+  assert.equal(off.online, false);
+  assert.equal(off.online_since, null);
+  assert.equal(off.promo_schedule, "anchored");
+  assert.equal(off.promo_deletes.length, 1);
+  now = T + 15 * 60;
+  await sendDailyVcPromo(tg, ops, config, now);
+  assert.equal(calls.filter((c) => c.method === "deleteMessage").length, 1);
+  assert.equal(calls.filter((c) => c.method === "sendMessage").length, 1);
+  now = T + 3600;
+  assert.equal((await sendDailyVcPromo(tg, ops, config, now)).skipped, "offline");
+  now = T + 3 * 3600;
+  await sendDailyVcPromo(tg, ops, config, now);
+  assert.equal(calls.filter((c) => c.method === "sendMessage").length, 1);
+});
+
+test("a paused cron still auto-offs Online and does not post", async () => {
+  const T = Date.UTC(2026, 11, 2, 16, 0, 0) / 1000;
+  const e = env({ BOT_TOKEN: "123:MAIN" });
+  const ops = new Ops(e.DB, () => T);
+  await saveVcConfig(ops, promoBody({ online: true }, { interval_hours: 1, channel_enabled: false, group_enabled: false, vip_enabled: false }), "admin", vcChats());
+  await ops.setSetting("automation_paused", "1");
+  const sent = [];
+  const fetchImpl = async (_url, init) => { sent.push(JSON.parse(init.body)); return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } })); };
+  const paused = await runScheduled(e, T + 3 * 3600, fetchImpl);
+  assert.equal(paused.summary.paused, true);
+  assert.equal(sent.length, 0);
+  assert.equal(JSON.parse(await ops.getSetting("vc:config")).online, false);
+});
+
+test("promo images rotate from auto VC, then public photos only, and a promo with no image is text plus buttons", async () => {
+  const T = Date.UTC(2026, 11, 2, 16, 0, 0) / 1000;
+  let now = T;
+  const ops = new Ops(makeD1(), () => now);
+  const bucket = makeR2();
+  await bucket.put("keep/me.jpg", JPEG(1111), { httpMetadata: { contentType: "image/jpeg" } });
+  await bucket.put("auto VC/b.jpg", JPEG(2000), { httpMetadata: { contentType: "image/jpeg" } });
+  await bucket.put("auto VC/a.jpg", JPEG(1000), { httpMetadata: { contentType: "image/jpeg" } });
+  await bucket.put("auto VC/clip.mp4", MP4(4000), { httpMetadata: { contentType: "video/mp4" } });
+  await bucket.put("vip/photos/secret.jpg", JPEG(9000), { httpMetadata: { contentType: "image/jpeg" } });
+  await bucket.put("public/photos/p.jpg", JPEG(1500), { httpMetadata: { contentType: "image/jpeg" } });
+  const got = [];
+  const realGet = bucket.get.bind(bucket);
+  bucket.get = async (k, o) => { got.push(k); return realGet(k, o); };
+  const config = withMedia(vcChats(), bucket);
+  const { tg, calls } = recordingTg();
+  await saveVcConfig(ops, promoBody({ online: true }, { interval_hours: 1 }), "admin", config, { tg });
+  now = T + 3600;
+  await sendDailyVcPromo(tg, ops, config, now);
+  now = T + 2 * 3600;
+  await sendDailyVcPromo(tg, ops, config, now);
+  const photos = calls.filter((c) => c.method === "sendPhoto");
+  assert.deepEqual(photos.map((c) => c.params.photo.size), [1000, 2000, 1000]);
+  assert.ok(photos.every((c) => c.params.has_spoiler === "true" && c.params.caption === PROMO_TEXT && JSON.parse(c.params.reply_markup).inline_keyboard.length === 4));
+  assert.equal(calls.some((c) => c.method === "sendVideo"), false, "a photo in auto VC wins over a video in that folder");
+  assert.ok(got.every((k) => k.startsWith("auto VC/")));
+  assert.equal((await loadVcConfig(ops, config)).last_image_key, "auto VC/a.jpg");
+  assert.ok(bucket.store.has("auto VC/.folder"));
+  assert.ok(bucket.store.has("vip/photos/secret.jpg"));
+  assert.ok(bucket.store.has("keep/me.jpg"));
+
+  const empty = makeR2();
+  await empty.put("vip/photos/secret.jpg", JPEG(9000), { httpMetadata: { contentType: "image/jpeg" } });
+  await empty.put("group/photos/g.jpg", JPEG(1800), { httpMetadata: { contentType: "image/jpeg" } });
+  await empty.put("paid-media/photos/pay.jpg", JPEG(1900), { httpMetadata: { contentType: "image/jpeg" } });
+  await empty.put("drafts/d.jpg", JPEG(2000), { httpMetadata: { contentType: "image/jpeg" } });
+  await empty.put("archive/a.jpg", JPEG(2100), { httpMetadata: { contentType: "image/jpeg" } });
+  await empty.put("public/videos/v.mp4", MP4(4000), { httpMetadata: { contentType: "video/mp4" } });
+  await empty.put("public/photos/p.jpg", JPEG(1500), { httpMetadata: { contentType: "image/jpeg" } });
+  await empty.put("public/auto-post/q.jpg", JPEG(1600), { httpMetadata: { contentType: "image/jpeg" } });
+  await empty.put("public/cover.jpg", JPEG(1700), { httpMetadata: { contentType: "image/jpeg" } });
+  const seen = [];
+  const realEmptyGet = empty.get.bind(empty);
+  empty.get = async (k, o) => { seen.push(k); return realEmptyGet(k, o); };
+  const ops2 = new Ops(makeD1(), () => T);
+  const cfg2 = withMedia(vcChats(), empty);
+  const rec2 = recordingTg();
+  await saveVcConfig(ops2, promoBody({ online: true }, { interval_hours: 1 }), "admin", cfg2, { tg: rec2.tg });
+  await sendDailyVcPromo(rec2.tg, ops2, cfg2, T + 3600);
+  await sendDailyVcPromo(rec2.tg, ops2, cfg2, T + 2 * 3600);
+  assert.deepEqual(rec2.calls.filter((c) => c.method === "sendPhoto").map((c) => c.params.photo.size), [1600, 1700, 1500]);
+  assert.ok(seen.every((k) => k.startsWith("public/")));
+  assert.ok(empty.store.has("auto VC/.folder"));
+  assert.ok(empty.store.has("vip/photos/secret.jpg"));
+
+  const bare = makeR2();
+  await bare.put("vip/photos/secret.jpg", JPEG(9000), { httpMetadata: { contentType: "image/jpeg" } });
+  await bare.put("public/videos/v.mp4", MP4(4000), { httpMetadata: { contentType: "video/mp4" } });
+  await bare.put("group/photos/g.jpg", JPEG(1800), { httpMetadata: { contentType: "image/jpeg" } });
+  const ops3 = new Ops(makeD1(), () => T);
+  const rec3 = recordingTg();
+  await saveVcConfig(ops3, promoBody({ online: true }, { interval_hours: 1 }), "admin", withMedia(vcChats(), bare), { tg: rec3.tg });
+  assert.deepEqual(rec3.calls.map((c) => c.method), ["sendMessage"]);
+  assert.equal(rec3.calls[0].params.text, PROMO_TEXT);
+  assert.equal(rec3.calls[0].params.reply_markup.inline_keyboard.length, 4);
+  assert.ok(bare.store.has("auto VC/.folder"));
+  assert.ok(bare.store.has("vip/photos/secret.jpg"));
+
+  const videoOnly = makeR2();
+  await videoOnly.put("auto VC/clip.mp4", MP4(4321), { httpMetadata: { contentType: "video/mp4" } });
+  await videoOnly.put("public/photos/p.jpg", JPEG(1500), { httpMetadata: { contentType: "image/jpeg" } });
+  const ops4 = new Ops(makeD1(), () => T);
+  const rec4 = recordingTg();
+  await saveVcConfig(ops4, promoBody({ online: true }, { interval_hours: 1 }), "admin", withMedia(vcChats(), videoOnly), { tg: rec4.tg });
+  assert.equal(rec4.calls[0].method, "sendVideo");
+  assert.equal(rec4.calls[0].params.has_spoiler, "true");
+  assert.equal(rec4.calls[0].params.video.size, 4321);
+});
+
+test("no ticked destination sends nothing, and a test post stays on its three chats without a delete", async () => {
+  const T = Date.UTC(2026, 11, 2, 16, 0, 0) / 1000;
+  const ops = new Ops(makeD1(), () => T);
+  const config = vcChats();
+  const { tg, calls } = recordingTg();
+  await saveVcConfig(ops, promoBody({ online: true }, { channel_enabled: false, group_enabled: false, vip_enabled: false }), "admin", config, { tg });
+  assert.equal(calls.length, 0);
+  assert.equal((await sendDailyVcPromo(tg, ops, config, T + 3600)).skipped, "off");
+  assert.equal(calls.length, 0);
+  await saveVcConfig(ops, promoBody({ online: true }, { channel_enabled: true }), "admin", config);
+  const before = await ops.getSetting("vc:config");
+  const tested = await sendVcTestPromo(tg, ops, config);
+  assert.deepEqual(Object.keys(tested).sort(), ["group", "public", "vip"]);
+  assert.deepEqual(calls.map((c) => c.method), ["sendMessage", "sendMessage", "sendMessage"]);
+  assert.deepEqual(calls.map((c) => c.params.chat_id).sort(), ["-1001234567890", "-100555", "@yourshakhira"]);
+  assert.equal(calls.some((c) => c.params.has_spoiler), false);
+  const after = JSON.parse(await ops.getSetting("vc:config"));
+  assert.equal(after.promo_deletes.length, JSON.parse(before).promo_deletes?.length || 0);
+});
+
+test("dashboard saves keep runtime fields, unknown fields, presets and a saved 4-hour interval", async () => {
+  const e = env({ BOT_TOKEN: "123:MAIN" });
+  const s = await login(e);
+  const ops = new Ops(e.DB, () => 1_700_000_000);
+  const live = {
+    online: true, bot_username: "ShakhiraVideoCallBot", min_minutes: 1, max_minutes: 120, other_stars_per_minute: 2,
+    presets: LIVE_PRESETS,
+    promo: { channel_enabled: true, group_enabled: false, vip_enabled: false, interval_hours: 4, time_ist: "20:40", text: PROMO_TEXT, button_label: "📞 Video Call with me", note: "keep-me" },
+    last_image_key: "auto VC/a.jpg",
+    promo_deletes: [{ chat_id: "@yourshakhira", message_id: 42, delete_at: 1_700_000_900 }],
+    mystery: { keep: true },
+  };
+  await ops.setSetting("vc:config", JSON.stringify(live));
+  const form = {
+    online: true, bot_username: "ShakhiraVideoCallBot", min_minutes: 1, max_minutes: 120, other_stars_per_minute: 2,
+    presets_text: "5=1, 10=10, 40=30, 100=90",
+    promo: { channel_enabled: true, group_enabled: false, vip_enabled: false, interval_hours: 4, time_ist: "20:40", text: PROMO_TEXT, button_label: "📞 Video Call with me" },
+  };
+  const sent = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { sent.push(String(url)); return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } })); };
+  try {
+    const promoSaved = await (await call(e, s, "/api/videocall", { method: "PUT", body: form })).json();
+    assert.equal(promoSaved.online, true);
+    assert.equal(promoSaved.promo.interval_hours, 4);
+    assert.equal(promoSaved.promo.note, "keep-me");
+    assert.equal(promoSaved.last_image_key, "auto VC/a.jpg");
+    assert.equal(promoSaved.promo_deletes[0].message_id, 42);
+    assert.deepEqual(promoSaved.mystery, { keep: true });
+    assert.equal(promoSaved.online_since, null);
+    assert.equal(promoSaved.promo_schedule, "legacy");
+    assert.deepEqual(promoSaved.presets, LIVE_PRESETS);
+    const priced = await (await call(e, s, "/api/videocall", { method: "PUT", body: { ...form, other_stars_per_minute: 3 } })).json();
+    assert.equal(priced.other_stars_per_minute, 3);
+    assert.equal(priced.last_image_key, "auto VC/a.jpg");
+    assert.equal(priced.promo.note, "keep-me");
+    assert.deepEqual(priced.mystery, { keep: true });
+    assert.equal(priced.promo.interval_hours, 4);
+    const got = await (await call(e, s, "/api/videocall")).json();
+    const stayed = await (await call(e, s, "/api/videocall", { method: "PUT", body: { ...got, online: true, promo_deletes: [], last_image_key: "evil.jpg", online_since: 1, promo_schedule: "anchored" } })).json();
+    assert.equal(stayed.online, true);
+    assert.equal(stayed.last_image_key, "auto VC/a.jpg");
+    assert.equal(stayed.online_since, null);
+    assert.equal(stayed.promo_schedule, "legacy");
+    assert.equal(stayed.promo_deletes[0].message_id, 42);
+    assert.deepEqual(stayed.presets, LIVE_PRESETS);
+    assert.equal(sent.length, 0, "saving while Online is already on does not send a promo");
+    const hour = await (await call(e, s, "/api/videocall", { method: "PUT", body: { ...form, promo: { ...form.promo, interval_hours: 1 } } })).json();
+    assert.equal(hour.promo.interval_hours, 1);
+    assert.equal(hour.online, true);
+    assert.equal(hour.promo.channel_enabled, true);
+    assert.equal(hour.last_image_key, "auto VC/a.jpg");
+    const back = await (await call(e, s, "/api/videocall", { method: "PUT", body: form })).json();
+    assert.equal(back.promo.interval_hours, 4);
+  } finally { globalThis.fetch = real; }
+
+  const fresh = normalizeVcConfig({});
+  assert.equal(fresh.online, false);
+  assert.equal(fresh.promo.channel_enabled, false);
+  assert.equal(fresh.promo.group_enabled, false);
+  assert.equal(fresh.promo.vip_enabled, false);
+  assert.equal(fresh.promo.interval_hours, 24);
+  const kept = normalizeVcConfig({ online: false, future: "yes", last_image_key: "auto VC/z.jpg", promo: { interval_hours: 4, extra: 1 } });
+  assert.equal(kept.online, false);
+  assert.equal(kept.future, "yes");
+  assert.equal(kept.promo.extra, 1);
+  assert.equal(kept.promo.interval_hours, 4);
+  assert.equal(kept.last_image_key, "auto VC/z.jpg");
+  const validated = validateVcConfig({ future: "yes", last_image_key: "auto VC/a.jpg", promo_deletes: [{ chat_id: "@c", message_id: 3, delete_at: 9 }], promo: { interval_hours: 1, note: "n" } });
+  assert.equal(validated.future, "yes");
+  assert.equal(validated.promo.note, "n");
+  assert.equal(validated.promo.interval_hours, 1);
+  assert.equal(validated.last_image_key, "auto VC/a.jpg");
+  assert.equal(validated.promo_deletes[0].message_id, 3);
+  assert.equal(validated.online, false);
+
+  const app = readFileSync(new URL("../../dashboard/static/app.js", import.meta.url), "utf8");
+  assert.match(app, /\["24", "12", "4", "1"\]/);
+  assert.match(app, /Every 1 hour/);
+  assert.match(app, /Every 4 hours/);
+  assert.match(app, /Every 12 hours/);
+  assert.match(app, /Every 24 hours/);
+  assert.match(app, /First time \(India\)/);
+  assert.match(app, /this field no longer sets them/);
+});
+
+test("the Online switch from off to on sends the instant promo through the dashboard route", async () => {
+  const e = env({ BOT_TOKEN: "123:MAIN" });
+  const s = await login(e);
+  const ops = new Ops(e.DB, () => 1_700_000_000);
+  await ops.setSetting("vc:config", JSON.stringify({ online: false, presets: LIVE_PRESETS, promo: { channel_enabled: true, group_enabled: false, vip_enabled: false, interval_hours: 4, time_ist: "20:40", text: PROMO_TEXT } }));
+  const sent = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 77 } }));
+  };
+  try {
+    const saved = await (await call(e, s, "/api/videocall", { method: "PUT", body: { online: true, presets: LIVE_PRESETS, promo: { channel_enabled: true, group_enabled: false, vip_enabled: false, interval_hours: 4, time_ist: "20:40", text: PROMO_TEXT } } })).json();
+    assert.equal(saved.online, true);
+    assert.equal(saved.promo_schedule, "anchored");
+    assert.equal(saved.presets.length, 4);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].url, /bot123:MAIN\/sendMessage$/);
+    assert.equal(sent[0].body.chat_id, "@yourshakhira");
+    assert.equal(sent[0].body.text, PROMO_TEXT);
+    assert.equal(saved.promo_deletes[0].message_id, 77);
+    assert.equal(saved.promo_deletes[0].chat_id, "@yourshakhira");
+  } finally { globalThis.fetch = real; }
 });
