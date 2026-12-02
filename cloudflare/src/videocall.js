@@ -315,8 +315,23 @@ export function fanBookingText(slotLabel) {
 function adminText(row) {
   const name = row.first_name || "Fan";
   const user = row.username ? `@${row.username}` : "(no username)";
-  return `Video call booked\nFan: ${name} (${user})\nUser id: ${row.user_id}\nOption: ${row.minutes} min / ${row.stars} ⭐\nSlot: ${formatSlotIst(row.slot_start)} IST\nLock end: ${formatSlotIst(row.lock_end)} IST\nJoin from the Video calls page in the dashboard.`;
+  return `Video call booked\nFan: ${name} (${user})\nUser id: ${row.user_id}\nOption: ${row.minutes} min / ${row.stars} ⭐\nSlot: ${formatSlotIst(row.slot_start)} IST\nLock end: ${formatSlotIst(row.lock_end)} IST`;
 }
+function adminMarkup(origin, hostToken) {
+  return { inline_keyboard: [[{ text: "JOIN THE CALL", url: `${origin}/vc/host/${hostToken}` }]] };
+}
+function bookingTokens() {
+  const join = randomSlug(32);
+  let host = randomSlug(32);
+  while (host === join) host = randomSlug(32);
+  return { join, host };
+}
+function gridTicks(slotStart, lockEnd) {
+  const ticks = [];
+  for (let t = Number(slotStart); t < Number(lockEnd); t += GRID_SECONDS) ticks.push(t);
+  return ticks;
+}
+const claimConflict = (e) => /unique constraint|duplicate key|constraint failed/i.test(String(e && e.message || e));
 
 async function remember(ops, userId, state, now) {
   await ops.run("INSERT INTO vc_sessions (user_id, state, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at",
@@ -351,7 +366,8 @@ async function releaseExpired(ops, now) {
 
 async function activeLocks(ops, now) {
   await releaseExpired(ops, now);
-  const rows = await ops.all("SELECT c.slot_start AS slot_start, c.lock_end AS lock_end, b.status AS status, b.started_at AS started_at FROM vc_slot_claims c LEFT JOIN vc_bookings b ON b.charge_id = c.charge_id");
+  const rows = await ops.all(`SELECT MIN(c.slot_start) AS slot_start, MAX(c.lock_end) AS lock_end, MAX(b.status) AS status, MAX(b.started_at) AS started_at
+    FROM vc_slot_claims c LEFT JOIN vc_bookings b ON b.charge_id = c.charge_id GROUP BY c.charge_id`);
   return rows.filter((r) => {
     if (r.status === "invalidated" || r.status === "refunded" || r.status === "needs_review") return false;
     if (r.status != null && startedAtOf(r) == null && now > Number(r.slot_start) + GRACE_SECONDS) return false;
@@ -359,22 +375,34 @@ async function activeLocks(ops, now) {
   }).map((r) => ({ slot_start: Number(r.slot_start), lock_end: Number(r.lock_end) }));
 }
 
-// The insert is refused by a trigger when [slot_start, lock_end) overlaps a claim, including
-// a different start. On Postgres the trigger locks vc_claim_lock first, so two payments cannot
-// both pass the check. A plain INSERT ... WHERE NOT EXISTS is not enough there: two requests
-// can reserve different starts that still overlap. Same charge id returns the slot it already holds.
+async function heldSlot(ops, chargeId) {
+  const mine = await ops.one("SELECT MIN(slot_start) AS slot_start, MAX(lock_end) AS lock_end FROM vc_slot_claims WHERE charge_id = ?", chargeId);
+  if (!mine || mine.slot_start == null || mine.slot_start === "") return null;
+  return { slot_start: Number(mine.slot_start), lock_end: Number(mine.lock_end) };
+}
+
+// shakhira_exec runs one statement per request, so this cannot be a multi-statement transaction.
+// One INSERT of every 30-minute tick in [slot_start, lock_end) is the atomic reservation:
+// the primary key is the tick, and a conflict aborts the whole statement on Postgres and on SQLite.
+// No partial set of ticks is kept. The loser reads the locks again and takes the next free slot.
 async function claimSlot(ops, chargeId, minutes, now) {
+  const already = await heldSlot(ops, chargeId);
+  if (already) return already;
   for (let attempt = 0; attempt < 12; attempt++) {
     const slot = nextFreeSlot(now, minutes, await activeLocks(ops, now));
     if (!slot) throw new Error("No open video-call slot");
+    const ticks = gridTicks(slot.slot_start, slot.lock_end);
+    if (!ticks.length) throw new Error("No open video-call slot");
     try {
-      const claim = await ops.run("INSERT INTO vc_slot_claims (slot_start, charge_id, lock_end) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", slot.slot_start, chargeId, slot.lock_end);
-      if (claim.meta.changes === 1) return slot;
+      const claim = await ops.run(
+        `INSERT INTO vc_slot_claims (slot_start, charge_id, lock_end) VALUES ${ticks.map(() => "(?, ?, ?)").join(", ")}`,
+        ...ticks.flatMap((t) => [t, chargeId, slot.lock_end]));
+      if (claim.meta.changes === ticks.length) return slot;
     } catch (e) {
-      if (!/slot overlap/i.test(String(e && e.message))) throw e;
+      if (!claimConflict(e)) throw e;
     }
-    const mine = await ops.one("SELECT slot_start, lock_end FROM vc_slot_claims WHERE charge_id = ?", chargeId);
-    if (mine) return { slot_start: Number(mine.slot_start), lock_end: Number(mine.lock_end) };
+    const mine = await heldSlot(ops, chargeId);
+    if (mine) return mine;
   }
   throw new Error("No open video-call slot");
 }
@@ -410,14 +438,14 @@ async function onPaid(tg, ops, config, cfg, msg, now, makeRoom, joinOrigin) {
   let row = await ops.one("SELECT * FROM vc_bookings WHERE charge_id = ?", charge);
   if (!row) {
     const slot = await claimSlot(ops, charge, minutes, now);
-    const token = randomSlug(32);
+    const tokens = bookingTokens();
     const room = makeRoom();
-    const link = `${origin}/vc/join/${token}`;
-    await ops.run("INSERT INTO vc_bookings (user_id, username, first_name, minutes, stars, charge_id, link, status, fan_notified, admin_notified, created_at, slot_start, lock_end, join_token, room) VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', 0, 0, ?, ?, ?, ?, ?) ON CONFLICT(charge_id) DO NOTHING",
-      from.id, String(from.username || "").slice(0, 64), String(from.first_name || "").slice(0, 100), minutes, expected, charge, link, now, slot.slot_start, slot.lock_end, token, room);
+    const link = `${origin}/vc/join/${tokens.join}`;
+    await ops.run("INSERT INTO vc_bookings (user_id, username, first_name, minutes, stars, charge_id, link, status, fan_notified, admin_notified, created_at, slot_start, lock_end, join_token, host_token, room) VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', 0, 0, ?, ?, ?, ?, ?, ?) ON CONFLICT(charge_id) DO NOTHING",
+      from.id, String(from.username || "").slice(0, 64), String(from.first_name || "").slice(0, 100), minutes, expected, charge, link, now, slot.slot_start, slot.lock_end, tokens.join, tokens.host, room);
     row = await ops.one("SELECT * FROM vc_bookings WHERE charge_id = ?", charge);
     if (row && Number(row.slot_start) !== Number(slot.slot_start)) {
-      await ops.run("DELETE FROM vc_slot_claims WHERE charge_id = ? AND slot_start = ?", charge, slot.slot_start);
+      await ops.run("DELETE FROM vc_slot_claims WHERE charge_id = ? AND NOT (slot_start >= ? AND slot_start < ?)", charge, row.slot_start, row.lock_end);
     }
   }
   await clearAwait(ops, from.id);
@@ -432,7 +460,7 @@ async function onPaid(tg, ops, config, cfg, msg, now, makeRoom, joinOrigin) {
   }
   if (!Number(row.admin_notified)) {
     if (config.adminChatId && (!config.requirePreview || String(config.adminChatId) === String(config.previewChatId))) {
-      await tg.call("sendMessage", { chat_id: config.adminChatId, text: adminText(row) });
+      await tg.call("sendMessage", { chat_id: config.adminChatId, text: adminText(row), reply_markup: adminMarkup(origin, row.host_token) });
     }
     await ops.run("UPDATE vc_bookings SET admin_notified = 1 WHERE id = ?", row.id);
   }
@@ -564,10 +592,10 @@ function roomRedirect(room) {
   });
 }
 
-// Signed-in dashboard only. Does not start the fan's timer and does not use the fan's join token.
-export async function handleVcHostJoin(ops, id, now) {
-  await releaseExpired(ops, now);
-  const row = await ops.one("SELECT * FROM vc_bookings WHERE id = ?", Number(id));
+// Host link. Does not start the fan's timer and does not accept the fan's join token.
+// Before the fan starts, the room is open from the slot through the 30-minute grace.
+// After the fan starts, it stays open until the paid minutes end.
+async function admitHost(ops, row, now) {
   if (!row || row.status === "needs_review" || row.slot_start == null || row.slot_start === "") return joinPage("This call link is not valid.", 404);
   if (row.status === "refunded") return joinPage("This booking was refunded.", 403);
   if (row.status === "invalidated") return joinPage(INVALIDATED_TEXT, 403);
@@ -585,6 +613,19 @@ export async function handleVcHostJoin(ops, id, now) {
     return joinPage("This call has ended.", 403);
   }
   return roomRedirect(row.room);
+}
+
+export async function handleVcHostJoin(ops, token, now) {
+  if (!/^[a-z0-9]{32}$/.test(String(token || ""))) return joinPage("This call link is not valid.", 404);
+  await releaseExpired(ops, now);
+  const row = await ops.one("SELECT * FROM vc_bookings WHERE host_token = ?", token);
+  return admitHost(ops, row, now);
+}
+
+export async function handleVcHostJoinById(ops, id, now) {
+  await releaseExpired(ops, now);
+  const row = await ops.one("SELECT * FROM vc_bookings WHERE id = ?", Number(id));
+  return admitHost(ops, row, now);
 }
 
 function missingChat(target) {
@@ -673,7 +714,7 @@ export async function bookingSummary(ops) {
 export async function listBookings(ops) {
   const rows = await ops.all("SELECT * FROM vc_bookings ORDER BY id DESC LIMIT 200");
   // The join URL and the room name stay in the database for the fan DM and the gate. The admin list does not repeat them.
-  return rows.map(({ room, join_token, link, ...rest }) => rest);
+  return rows.map(({ room, join_token, host_token, link, ...rest }) => rest);
 }
 
 export async function refundBooking(ops, tg, id, actor) {

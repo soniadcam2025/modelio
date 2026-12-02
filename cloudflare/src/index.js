@@ -10,7 +10,7 @@ import { handleUpdate, verifyUpdate } from "./updates.js";
 import { FEATURES, JOIN_POLICIES, Ops, OpsError, TARGETS } from "./ops.js";
 import { queueManualAutoPost, readAutopost, runCycle, sendItem, sendQueuedItem } from "./scheduler.js";
 import { SendOnlyTelegram } from "./telegram.js";
-import { bookingSummary, handleVcHostJoin, handleVcJoin, handleVcWebhook, listBookings, loadVcConfig, refundBooking, registerVcWebhook, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, vcClient } from "./videocall.js";
+import { bookingSummary, handleVcHostJoin, handleVcHostJoinById, handleVcJoin, handleVcWebhook, listBookings, loadVcConfig, refundBooking, registerVcWebhook, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, vcClient } from "./videocall.js";
 import { AdminAccount, AuthCheckError, PASSWORD_HASH_KEY, SESSIONS_AFTER_KEY } from "./account.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import BUNDLED_ASSETS from "./assets.generated.js";
@@ -561,7 +561,7 @@ function routes() {
     return json(out);
   });
   add("GET", "/api/videocall/bookings", async (c) => json({ totals: await bookingSummary(c.ops), bookings: await listBookings(c.ops) }));
-  add("GET", "/api/videocall/bookings/(\\d+)/host", async (c, m) => handleVcHostJoin(c.ops, m[1], c.ops.now()));
+  add("GET", "/api/videocall/bookings/(\\d+)/host", async (c, m) => handleVcHostJoinById(c.ops, m[1], c.ops.now()));
   add("POST", "/api/videocall/bookings/(\\d+)/refund", async (c, m) => {
     if (!c.env.VC_BOT_TOKEN) throw new OpsError("VC_BOT_TOKEN is not set");
     return json(await refundBooking(c.ops, vcClient(c.env), m[1], c.actor));
@@ -673,6 +673,12 @@ export async function receiveVcJoin(request, env, token, now = Math.floor(Date.n
   return handleVcJoin(new Ops(db, () => now), token, now);
 }
 
+export async function receiveVcHost(request, env, token, now = Math.floor(Date.now() / 1000)) {
+  let db;
+  try { db = getDB(env); } catch (e) { return err("Dashboard is not configured: " + e.message, 503); }
+  return handleVcHostJoin(new Ops(db, () => now), token, now);
+}
+
 export async function receiveVcWebhook(request, env, now = Math.floor(Date.now() / 1000)) {
   let db;
   try { db = getDB(env); } catch (e) { return err("Dashboard is not configured: " + e.message, 503); }
@@ -689,6 +695,8 @@ export default {
     if (url.pathname === "/api/vcbot/webhook" && request.method === "POST") return withHeaders(await receiveVcWebhook(request, env), true);
     const join = url.pathname.match(/^\/vc\/join\/([a-z0-9]{32})$/);
     if (join && request.method === "GET") return withHeaders(await receiveVcJoin(request, env, join[1]), false);
+    const host = url.pathname.match(/^\/vc\/host\/([a-z0-9]{32})$/);
+    if (host && request.method === "GET") return withHeaders(await receiveVcHost(request, env, host[1]), false);
     const isApi = url.pathname.startsWith("/api/");
     const response = isApi ? await handleApi(request, env) : await serveStatic(request, env);
     return withHeaders(response, isApi);

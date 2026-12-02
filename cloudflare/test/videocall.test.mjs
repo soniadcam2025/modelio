@@ -187,8 +187,16 @@ test("preset, Other and payment: invoice is XTR with an empty provider token, th
   assert.match(admin.p.text, /8pm IST/);
   assert.match(admin.p.text, /8:30pm IST/);
   assert.equal(/t\.me|telegram\.me|tg:\/\/|meet\.jit\.si|\+\d{6,}/i.test(admin.p.text), false);
+  assert.notEqual(rows[0].host_token, rows[0].join_token);
   assert.equal(admin.p.text.includes(rows[0].join_token), false);
+  assert.equal(admin.p.text.includes(rows[0].host_token), false);
   assert.equal(admin.p.text.includes(rows[0].room), false);
+  const hostBtn = admin.p.reply_markup.inline_keyboard[0][0];
+  assert.equal(hostBtn.text, "JOIN THE CALL");
+  assert.equal(hostBtn.url, `${ORIGIN}/vc/host/${rows[0].host_token}`);
+  assert.equal(/meet\.jit\.si|t\.me/i.test(hostBtn.url), false);
+  assert.equal(JSON.stringify(fan[0].p).includes(rows[0].host_token), false);
+  assert.equal(JSON.stringify(fan[0].p).includes("/vc/host/"), false);
 });
 
 test("webhook secret is required, and staging preview does not invoice other people", async () => {
@@ -372,6 +380,7 @@ test("admin can edit prices, register only the video-call webhook, list bookings
   assert.equal(listed.bookings[0].charge_id, "chg_refund");
   assert.equal(listed.bookings[0].room, undefined);
   assert.equal(listed.bookings[0].join_token, undefined);
+  assert.equal(listed.bookings[0].host_token, undefined);
   assert.equal(listed.bookings[0].link, undefined);
   const refunded = [];
   globalThis.fetch = async (url, init) => { refunded.push({ url: String(url), body: JSON.parse(init.body) }); return new Response(JSON.stringify({ ok: true, result: true })); };
@@ -474,10 +483,48 @@ test("slot lock is max(30, paid minutes) and a later payment takes the next free
       vc: validateVcConfig({ online: true }), joinOrigin: ORIGIN,
     }),
   ]);
-  const crossed = await crossOps.all("SELECT slot_start, lock_end FROM vc_bookings ORDER BY slot_start");
+  const crossed = await crossOps.all("SELECT charge_id, slot_start, lock_end FROM vc_bookings ORDER BY slot_start");
   assert.equal(crossed.length, 2);
   const [firstLock, secondLock] = crossed.map((r) => ({ slot_start: Number(r.slot_start), lock_end: Number(r.lock_end) }));
   assert.equal(firstLock.slot_start < secondLock.lock_end && secondLock.slot_start < firstLock.lock_end, false, "locks that start a second apart must not overlap");
+  for (const row of crossed) {
+    const ticks = await crossOps.all("SELECT slot_start FROM vc_slot_claims WHERE charge_id = ? ORDER BY slot_start", row.charge_id);
+    const expected = [];
+    for (let t = Number(row.slot_start); t < Number(row.lock_end); t += 30 * 60) expected.push(t);
+    assert.deepEqual(ticks.map((t) => Number(t.slot_start)), expected, "a conflict must not leave a partial set of ticks");
+  }
+
+  const codex = new Ops(makeD1(), () => EIGHT_PM);
+  const codexBook = async (charge, userId, now) => {
+    await handleVcUpdate(payMsg(90, 100, charge, { id: userId, first_name: "C" + userId, username: "c" + userId }), {
+      ops: codex, tg: fakeTg(), config: { requirePreview: false, adminChatId: "999" }, now,
+      vc: validateVcConfig({ online: true }), joinOrigin: ORIGIN,
+    });
+    return codex.one("SELECT * FROM vc_bookings WHERE charge_id = ?", charge);
+  };
+  const atEight = await codexBook("codex0", 61, EIGHT_PM);
+  const oneSecondLater = await codexBook("codex1", 62, EIGHT_PM + 1);
+  assert.equal(Number(atEight.slot_start), EIGHT_PM);
+  assert.equal(Number(atEight.lock_end), EIGHT_PM + 100 * 60);
+  assert.equal(Number(oneSecondLater.slot_start), EIGHT_PM + 2 * 60 * 60, "8:30pm overlaps the 8:00pm 100-minute lock, so the next payment gets 10pm");
+  assert.equal(Number(oneSecondLater.lock_end), EIGHT_PM + 2 * 60 * 60 + 100 * 60);
+  const eightTicks = await codex.all("SELECT slot_start FROM vc_slot_claims WHERE charge_id = ? ORDER BY slot_start", "codex0");
+  assert.deepEqual(eightTicks.map((t) => Number(t.slot_start)), [EIGHT_PM, EIGHT_PM + 30 * 60, EIGHT_PM + 60 * 60, EIGHT_PM + 90 * 60]);
+
+  const fortyOps = new Ops(makeD1(), () => EIGHT_PM);
+  const fortyBook = async (charge, userId, now) => {
+    await handleVcUpdate(payMsg(30, 40, charge, { id: userId, first_name: "F" + userId, username: "f" + userId }), {
+      ops: fortyOps, tg: fakeTg(), config: { requirePreview: false, adminChatId: "999" }, now,
+      vc: validateVcConfig({ online: true }), joinOrigin: ORIGIN,
+    });
+    return fortyOps.one("SELECT * FROM vc_bookings WHERE charge_id = ?", charge);
+  };
+  const fortyFirst = await fortyBook("ov40a", 71, EIGHT_PM);
+  const fortySecond = await fortyBook("ov40b", 72, EIGHT_PM + 1);
+  assert.equal(Number(fortyFirst.slot_start), EIGHT_PM);
+  assert.equal(Number(fortyFirst.lock_end) - Number(fortyFirst.slot_start), 40 * 60);
+  assert.equal(Number(fortySecond.slot_start), EIGHT_PM + 60 * 60, "8:30pm overlaps a 40-minute lock, so the next payment gets 9pm");
+  assert.equal(Number(fortyFirst.slot_start) < Number(fortySecond.lock_end) && Number(fortySecond.slot_start) < Number(fortyFirst.lock_end), false);
 });
 
 test("join is refused before the slot, after the grace, and after the paid minutes", async () => {
@@ -556,7 +603,7 @@ test("join is refused before the slot, after the grace, and after the paid minut
   assert.equal(missing.status, 404);
 });
 
-test("a signed-in host can enter the booked room, and the fan link stays out of that path", async () => {
+test("the admin host link is a separate token, and the fan link stays in the bot DM", async () => {
   const e = env();
   const s = await login(e);
   const ops = new Ops(e.DB, () => EIGHT_PM);
@@ -566,25 +613,38 @@ test("a signed-in host can enter the booked room, and the fan link stays out of 
     vc: validateVcConfig({ online: true }), joinOrigin: ORIGIN, makeRoom: () => "h".repeat(24),
   });
   const row = await ops.one("SELECT * FROM vc_bookings WHERE charge_id = ?", "host1");
+  assert.notEqual(row.host_token, row.join_token);
+  const fan = tg.calls.find((c) => c.m === "sendMessage" && String(c.p.chat_id) === "5");
   const admin = tg.calls.find((c) => c.m === "sendMessage" && String(c.p.chat_id) === "999");
-  assert.match(admin.p.text, /dashboard/);
-  assert.equal(/\/vc\/join\/|meet\.jit\.si/.test(admin.p.text), false);
+  assert.equal(fan.p.reply_markup.inline_keyboard[0][0].url, `${ORIGIN}/vc/join/${row.join_token}`);
+  assert.equal(JSON.stringify(fan.p).includes(row.host_token), false);
+  assert.equal(JSON.stringify(fan.p).includes("/vc/host/"), false);
+  assert.equal(admin.p.reply_markup.inline_keyboard[0][0].url, `${ORIGIN}/vc/host/${row.host_token}`);
+  assert.equal(/meet\.jit\.si|\/vc\/join\//.test(admin.p.text + admin.p.reply_markup.inline_keyboard[0][0].url), false);
+  assert.equal(admin.p.text.includes(row.host_token), false);
+  assert.equal((await handleVcJoin(ops, row.host_token, EIGHT_PM + 60)).status, 404);
+  assert.equal((await handleVcHostJoin(ops, row.join_token, EIGHT_PM + 60)).status, 404);
   assert.equal((await call(e, null, `/api/videocall/bookings/${row.id}/host`)).status, 401);
-  const early = await handleVcHostJoin(ops, row.id, EIGHT_PM - 1);
+  const early = await handleVcHostJoin(ops, row.host_token, EIGHT_PM - 1);
   assert.equal(early.status, 403);
   assert.equal(early.headers.get("location"), null);
   assert.equal((await ops.one("SELECT started_at FROM vc_bookings WHERE id = ?", row.id)).started_at, null);
-  const open = await handleVcHostJoin(ops, row.id, EIGHT_PM + 60);
+  const open = await handleVcHostJoin(ops, row.host_token, EIGHT_PM + 60);
   assert.equal(open.status, 302);
   assert.equal(open.headers.get("location"), "https://meet.jit.si/" + "h".repeat(24));
   assert.equal((await ops.one("SELECT started_at FROM vc_bookings WHERE id = ?", row.id)).started_at, null, "the host entering does not start the fan's paid time");
   const listed = await (await call(e, s, "/api/videocall/bookings")).json();
   assert.equal(listed.bookings[0].room, undefined);
   assert.equal(listed.bookings[0].link, undefined);
+  assert.equal(listed.bookings[0].join_token, undefined);
+  assert.equal(listed.bookings[0].host_token, undefined);
   await ops.run("UPDATE vc_bookings SET slot_start = ?, lock_end = ? WHERE id = ?", 4102444800, 4102444800 + 1800, row.id);
-  const viaHttp = await call(e, s, `/api/videocall/bookings/${row.id}/host`);
-  assert.equal(viaHttp.status, 403);
-  assert.equal(/meet\.jit\.si/.test(await viaHttp.text()), false);
+  const viaHost = await worker.fetch(new Request(`${ORIGIN}/vc/host/${row.host_token}`), e);
+  assert.equal(viaHost.status, 403);
+  assert.equal(/meet\.jit\.si/.test(await viaHost.text()), false);
+  const viaDash = await call(e, s, `/api/videocall/bookings/${row.id}/host`);
+  assert.equal(viaDash.status, 403);
+  assert.equal(/meet\.jit\.si|vc\/host\/|vc\/join\//.test(await viaDash.text()), false);
 });
 
 test("automated photos, videos and albums are spoilers on every destination; the switch and test posts follow it", async () => {

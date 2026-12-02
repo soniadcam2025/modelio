@@ -8,7 +8,7 @@ import { SupabaseDB } from "../src/pg.js";
 // Each new database clears every shakhira table first, so never point this at production.
 const TABLES = ["settings", "content_items", "captions", "profiles", "join_requests", "admin_actions", "moderation_rules",
   "moderation_log", "reaction_counts", "reminders_sent", "audit_log", "payments", "trials", "member_events", "pending_unbans",
-  "revoked_sessions", "login_failures", "auto_paid_runs", "auto_paid_posted", "vc_bookings", "vc_sessions", "vc_slot_claims", "vc_claim_lock"];
+  "revoked_sessions", "login_failures", "auto_paid_runs", "auto_paid_posted", "vc_bookings", "vc_sessions", "vc_slot_claims"];
 const seen = new Set();
 function makeSupabase(path) {
   if (!/staging/.test(process.env.SUPABASE_ENVIRONMENT || "")) throw new Error("Set SUPABASE_ENVIRONMENT=staging to confirm the target");
