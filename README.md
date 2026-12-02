@@ -285,6 +285,8 @@ python -m shakhira_bot --worker        # in another terminal (or the systemd uni
 
 ## Video calls and spoiler media (Cloudflare worker `shakhira-admin`)
 
+How to install, run, test, and restore the live worker (no secret values): [SUPPORT.md](SUPPORT.md) and [RESTORE.md](RESTORE.md).
+
 The dashboard worker posts to the channel and the free group with the **main** bot. Paid 1-on-1 video calls use a **different** bot, `@ShakhiraVideoCallBot`. Nothing here is deployed by a pull request.
 
 **Secrets** (Cloudflare → Workers → Settings → Variables, `wrangler secret put`; never commit the values):
