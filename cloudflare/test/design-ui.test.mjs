@@ -1,0 +1,163 @@
+// Host-based UI: tg.lovcamx.online serves the Claude design shell.
+// Every other host, including workers.dev, keeps the legacy dashboard bytes.
+import assert from "node:assert/strict";
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import worker, { DESIGN_HOST, SECURITY_HEADERS, isDesignHost } from "../src/index.js";
+import { makeD1 } from "./d1shim.mjs";
+
+const LEGACY_HOST = "https://shakhira-admin.adminhkg-ofc.workers.dev";
+const DESIGN = "https://tg.lovcamx.online";
+const OTHER = "https://shakhira-admin-staging.example.workers.dev";
+
+const legacyHtml = readFileSync(new URL("../../dashboard/static/index.html", import.meta.url), "utf8");
+const legacyJs = readFileSync(new URL("../../dashboard/static/app.js", import.meta.url), "utf8");
+const legacyCss = readFileSync(new URL("../../dashboard/static/styles.css", import.meta.url), "utf8");
+const designJs = readFileSync(new URL("../../dashboard/design/app.js", import.meta.url), "utf8");
+
+function env(overrides = {}) {
+  return { DB: makeD1(), DASHBOARD_SECRET: "s".repeat(40), ...overrides };
+}
+const get = (origin, path, e = env()) => worker.fetch(new Request(origin + path), e);
+
+test("the design host is only tg.lovcamx.online", () => {
+  assert.equal(DESIGN_HOST, "tg.lovcamx.online");
+  assert.equal(isDesignHost("tg.lovcamx.online"), true);
+  assert.equal(isDesignHost("TG.LOVCAMX.ONLINE"), true);
+  assert.equal(isDesignHost("shakhira-admin.adminhkg-ofc.workers.dev"), false);
+  assert.equal(isDesignHost("lovcamx.online"), false);
+  assert.equal(isDesignHost("tg.lovcamx.online.evil.example"), false);
+  assert.equal(isDesignHost(""), false);
+});
+
+test("workers.dev and any other host serve the legacy dashboard unchanged", async () => {
+  for (const origin of [LEGACY_HOST, OTHER]) {
+    const page = await get(origin, "/");
+    assert.equal(page.status, 200, origin);
+    assert.equal(await page.text(), legacyHtml, origin);
+    assert.equal(await (await get(origin, "/static/app.js")).text(), legacyJs);
+    assert.equal(await (await get(origin, "/static/styles.css")).text(), legacyCss);
+    assert.equal((await get(origin, "/static/design/app.js")).status, 404);
+    assert.equal((await get(origin, "/index.html")).status, 200);
+    assert.equal(await (await get(origin, "/index.html")).text(), legacyHtml);
+  }
+});
+
+test("the legacy dashboard files are untouched in git", () => {
+  const diff = execSync("git diff -- dashboard/static/index.html dashboard/static/app.js dashboard/static/styles.css", {
+    cwd: new URL("../..", import.meta.url),
+    encoding: "utf8",
+  });
+  assert.equal(diff, "");
+});
+
+test("an ASSETS binding still serves the legacy host and does not replace the design host", async () => {
+  let hits = 0;
+  const e = env({
+    ASSETS: { fetch: async () => { hits++; return new Response("ASSET-LEGACY", { headers: { "content-type": "text/html" } }); } },
+  });
+  const legacy = await get(LEGACY_HOST, "/", e);
+  assert.equal(await legacy.text(), "ASSET-LEGACY");
+  assert.equal(hits, 1);
+  const design = await get(DESIGN, "/", e);
+  const html = await design.text();
+  assert.equal(hits, 1);
+  assert.match(html, /data-ui="claude-design"/);
+  assert.equal(html.includes("ASSET-LEGACY"), false);
+});
+
+test("tg.lovcamx.online serves the Claude design shell, same-origin assets, and the strict CSP", async () => {
+  const page = await get(DESIGN, "/");
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-type"), /text\/html/);
+  assert.equal(page.headers.get("cache-control"), "no-cache");
+  const csp = page.headers.get("content-security-policy");
+  assert.equal(csp, SECURITY_HEADERS["Content-Security-Policy"]);
+  assert.match(csp, /style-src 'self'/);
+  assert.match(csp, /script-src 'self'/);
+  assert.equal(csp.includes("unsafe-inline"), false);
+  const html = await page.text();
+  assert.match(html, /data-ui="claude-design"/);
+  assert.match(html, /\/static\/design\/app\.js/);
+  assert.match(html, /\/static\/design\/styles\.css/);
+  assert.equal(html.includes("/static/app.js"), false);
+  assert.equal(html.includes('class="boot"'), false);
+  assert.equal(/<style[\s>]/i.test(html), false);
+  assert.equal(/<script(?![^>]*\bsrc=)/i.test(html), false);
+  assert.equal(await (await get(DESIGN, "/index.html")).text(), html);
+  const js = await (await get(DESIGN, "/static/design/app.js")).text();
+  assert.equal(js, designJs);
+  assert.match(js, /\(max-width:\s*820px\)/);
+  assert.match(js, /\/api\/login/);
+  assert.match(js, /\/api\/me/);
+  const cssRes = await get(DESIGN, "/static/design/styles.css");
+  assert.equal(cssRes.status, 200);
+  assert.match(cssRes.headers.get("content-type"), /text\/css/);
+  const css = await cssRes.text();
+  assert.match(css, /#0A090B/);
+  assert.match(css, /#E6C88F/);
+  assert.equal(css.includes("fonts.googleapis.com"), false);
+  assert.match(css, /\/static\/design\/fonts\/manrope-latin-400-normal\.woff2/);
+  assert.match(css, /\/static\/design\/fonts\/instrument-serif-latin-400-normal\.woff2/);
+  const font = await get(DESIGN, "/static/design/fonts/manrope-latin-400-normal.woff2");
+  assert.equal(font.status, 200);
+  assert.match(font.headers.get("content-type"), /font\/woff2/);
+  assert.equal((await get(LEGACY_HOST, "/static/design/fonts/manrope-latin-400-normal.woff2")).status, 404);
+  assert.equal((await get(DESIGN, "/static/app.js")).status, 404);
+  assert.equal((await get(DESIGN, "/static/styles.css")).status, 404);
+});
+
+test("the design frontend keeps the live video-call copy and does not embed secrets", () => {
+  for (const phrase of [
+    '["24", "12", "4", "1"]',
+    "Every 1 hour",
+    "Every 4 hours",
+    "Every 12 hours",
+    "Every 24 hours",
+    "First time (India)",
+    "this field no longer sets them",
+    'online_action: "set"',
+    "starts a 3-hour auto-off",
+    "not from First time",
+    "within 30 minutes of turning Online on",
+    "folder named exactly auto VC",
+    "sent as spoilers",
+    "same image is not repeated when more than one photo is available",
+    "If that folder has no photo, a video in auto VC is used as a spoiler",
+    "public, public/photos, or public/auto-post",
+    "never VIP, paid, drafts, archive, or group",
+    "Each of those Online-schedule invites is deleted after 15 minutes",
+    "Only every 1 hour, every 4 hours, every 12 hours, or every 24 hours",
+    "Send test post now still sends a text message to the public channel, the free group, and the VIP channel, even if those ticks are off. It is not deleted after 15 minutes.",
+    "/api/videocall/test-post",
+    'button_label: cfg.promo.button_label || "📞 Video Call with me"',
+    "A stored button label is not used on the post",
+    "This call has already started.",
+    "This call has not started.",
+    "Refund this Stars payment?",
+    'started_at != null && r.started_at !== ""',
+    "/api/videocall/bookings/${r.id}/refund",
+  ]) assert.ok(designJs.includes(phrase), phrase);
+  assert.equal(designJs.includes("online: !!cfg.online"), false);
+  assert.equal(designJs.includes('button_label: cfg.promo.button_label || "Video Call"'), false);
+  // Setting names already shown by the legacy dashboard may be repeated. A value or a new secret may not.
+  for (const secret of ["SUPABASE_SECRET", "DASHBOARD_PASSWORD", "DASHBOARD_SECRET", "BOT_TOKEN", "VC_BOT_TOKEN", "BEGIN PRIVATE"]) {
+    const designHits = designJs.split(secret).length - 1;
+    const legacyHits = legacyJs.split(secret).length - 1;
+    assert.ok(designHits <= legacyHits, secret);
+  }
+});
+
+test("video-call join and host pages are not replaced on either host", async () => {
+  for (const origin of [DESIGN, LEGACY_HOST]) {
+    for (const path of [`/vc/join/${"a".repeat(32)}`, `/vc/host/${"b".repeat(32)}`]) {
+      const res = await get(origin, path);
+      const text = await res.text();
+      assert.equal(text.includes('data-ui="claude-design"'), false, origin + path);
+      assert.equal(text.includes("/static/design/app.js"), false, origin + path);
+      assert.match(text, /join-kicker|not valid|Host|call/i);
+    }
+  }
+});
