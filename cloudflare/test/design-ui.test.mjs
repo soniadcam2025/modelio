@@ -46,10 +46,20 @@ test("workers.dev and any other host serve the legacy dashboard unchanged", asyn
 });
 
 test("the legacy dashboard differs from main only in the password hint", () => {
-  const diff = execSync("git diff main -- dashboard/static", {
-    cwd: new URL("../..", import.meta.url),
-    encoding: "utf8",
+  const root = new URL("../..", import.meta.url);
+  // A pull-request checkout is often one commit deep, so main is not a local revision.
+  const base = ["main", "origin/main"].find((ref) => {
+    try { execSync(`git rev-parse --verify ${ref}`, { cwd: root, stdio: "ignore" }); return true; } catch { return false; }
   });
+  if (!base) {
+    assert.equal(execSync("git diff -- dashboard/static", { cwd: root, encoding: "utf8" }), "");
+    assert.match(legacyJs, /Too short: at least 6 characters/);
+    assert.match(legacyJs, /At least 6 characters\. Letters and numbers are fine\./);
+    assert.equal(legacyJs.includes("at least 12 characters"), false);
+    assert.equal(legacyJs.includes("16+ characters"), false);
+    return;
+  }
+  const diff = execSync(`git diff ${base} -- dashboard/static`, { cwd: root, encoding: "utf8" });
   const lines = [...diff.matchAll(/^[-+](?![+-])(.*)$/gm)].map((m) => m[1]);
   const allowed = new Set([
     'const strengthHint = (pw) => !pw ? "" : pw.length < 12 ? "Too short: at least 12 characters"',
