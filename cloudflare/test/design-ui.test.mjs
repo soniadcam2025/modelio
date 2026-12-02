@@ -156,6 +156,47 @@ test("the design frontend keeps the live video-call copy and does not embed secr
   }
 });
 
+test("phone theme tokens sit under the 820px layout and the Claude desktop shell stays", () => {
+  const css = readFileSync(new URL("../../dashboard/design/styles.css", import.meta.url), "utf8");
+  const marker = css.indexOf("/* phone-look");
+  assert.ok(marker > 0);
+  const media = css.lastIndexOf("@media (max-width:820px)", marker);
+  assert.ok(media > -1 && media < marker);
+  const desktop = css.slice(0, media);
+  assert.match(desktop, /--bg:#0A090B/);
+  assert.match(desktop, /--gold:#E6C88F/);
+  assert.match(desktop, /\.app\{display:flex/);
+  assert.match(desktop, /Instrument Serif/);
+  assert.equal(desktop.includes("#050406"), false);
+  assert.equal(desktop.includes("#F8EEEA"), false);
+  assert.equal(desktop.includes("#C5303C"), false);
+  const phone = css.slice(marker);
+  for (const hex of ["#050406", "#FF6B9E", "#EBC873", "#FFD98A", "#FF8DB5", "#F8EEEA", "#C5303C", "#A67C18", "#CC5A42", "#C08924", "#1F1012"]) {
+    assert.ok(phone.includes(hex), hex);
+  }
+  assert.equal(phone.includes("#C2185B"), false);
+  assert.match(phone, /\[data-mode="dark"\]/);
+  assert.match(phone, /\[data-mode="light"\]/);
+  assert.match(designJs, /localStorage\.getItem\("sk-theme"\)/);
+  assert.match(designJs, /dataset\.mode/);
+  assert.match(designJs, /prefers-color-scheme/);
+  assert.match(designJs, /\["overview", "Overview", "overview"\]/);
+  assert.match(designJs, /\["tg-create", "Create", "create"\]/);
+  assert.match(designJs, /\["videocalls", "Calls", "videocalls"\]/);
+  assert.match(designJs, /\["media", "Media", "media"\]/);
+  assert.match(designJs, /\["menu", "More", "more"\]/);
+  assert.match(designJs, /class: "app sk"/);
+});
+
+test("the strict CSP is unchanged", () => {
+  assert.equal(
+    SECURITY_HEADERS["Content-Security-Policy"],
+    "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; " +
+      "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  );
+  assert.equal(SECURITY_HEADERS["Content-Security-Policy"].includes("unsafe-inline"), false);
+});
+
 test("video-call join and host pages are not replaced on either host", async () => {
   for (const origin of [DESIGN, LEGACY_HOST]) {
     for (const path of [`/vc/join/${"a".repeat(32)}`, `/vc/host/${"b".repeat(32)}`]) {

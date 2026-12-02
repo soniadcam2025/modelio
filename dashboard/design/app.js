@@ -12,7 +12,7 @@ const IST_OFFSET_MS = 330 * 60 * 1000;
 function styleControl(tag, attrs) {
   if (tag !== "button") return attrs;
   const cls = String(attrs.class || "");
-  if (cls.includes("nav-") || /(^|\s)(btn|link|switch|scrim|menu-btn|caret|sw)(\s|$)/.test(cls)) return attrs;
+  if (cls.includes("nav-") || cls.includes("circle") || cls.includes("chip-btn") || cls.includes("seg-btn") || /(^|\s)(btn|link|switch|scrim|menu-btn|caret|sw)(\s|$)/.test(cls)) return attrs;
   const extra = cls.split(/\s+/).filter((c) => c && c !== "primary" && c !== "danger" && c !== "small").join(" ");
   const kind = /(^|\s)primary(\s|$)/.test(cls) ? "btn btn-gold" : /(^|\s)danger(\s|$)/.test(cls) ? "btn btn-danger" : "btn";
   return { ...attrs, class: (kind + (extra ? " " + extra : "")).trim() };
@@ -249,6 +249,113 @@ const pageVisible = (id) => (id !== "bots" || can("bots")) && (id !== "automatio
 const PHONE_QUERY = "(max-width: 820px)";
 const isPhone = () => matchMedia(PHONE_QUERY).matches;
 
+// Phone chrome. Theme is stored as sk-theme (light | dark | system). System follows prefers-color-scheme.
+// Wide viewports keep the Claude desktop shell; these tokens are applied in CSS only under max-width 820px.
+function readTheme() {
+  try {
+    const t = localStorage.getItem("sk-theme");
+    if (t === "light" || t === "dark" || t === "system") return t;
+  } catch { /* private mode */ }
+  return "system";
+}
+function applyTheme(theme, persist) {
+  const t = theme === "light" || theme === "dark" || theme === "system" ? theme : "system";
+  const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const root = document.documentElement;
+  root.dataset.theme = t;
+  root.dataset.mode = dark ? "dark" : "light";
+  if (persist) { try { localStorage.setItem("sk-theme", t); } catch { /* private mode */ } }
+  syncThemeControls();
+}
+function themeIconName() {
+  const t = document.documentElement.dataset.theme || "system";
+  return t === "light" ? "sun" : t === "dark" ? "moon" : "auto";
+}
+function syncThemeControls() {
+  const t = document.documentElement.dataset.theme || "system";
+  const btn = document.querySelector(".theme-btn");
+  if (btn) {
+    btn.setAttribute("aria-label", `Theme: ${t}. Tap to change`);
+    btn.replaceChildren(icon(themeIconName()));
+  }
+  const seg = document.querySelector("[data-theme-seg]");
+  if (seg) {
+    ["light", "dark", "system"].forEach((id, i) => {
+      const b = seg.querySelectorAll("button")[i];
+      if (!b) return;
+      const on = id === t;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+    });
+  }
+}
+function cycleTheme() {
+  const next = { light: "dark", dark: "system", system: "light" }[document.documentElement.dataset.theme] || "system";
+  applyTheme(next, true);
+}
+function themeButton() {
+  return h("button", { type: "button", class: "circle glass theme-btn", "aria-label": `Theme: ${document.documentElement.dataset.theme || "system"}. Tap to change`, onclick: cycleTheme }, icon(themeIconName()));
+}
+function ambients() {
+  return h("div", { class: "amb", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"));
+}
+const PHONE_TABS = [
+  ["overview", "Overview", "overview"],
+  ["tg-create", "Create", "create"],
+  ["videocalls", "Calls", "videocalls"],
+  ["media", "Media", "media"],
+  ["menu", "More", "more"],
+];
+const PHONE_GOLD = new Set(["analytics", "content", "media", "subscribers", "moderation", "videocalls", "bots", "security"]);
+function phoneTabbar(active) {
+  const on = ["overview", "tg-create", "videocalls", "media"].includes(active) ? active : "menu";
+  return h("nav", { class: "tabbar", "aria-label": "Main" }, PHONE_TABS.map(([id, label, name]) =>
+    h("a", { href: `#${id}`, class: "t" + (id === on ? " on" : ""), "aria-label": label, "aria-current": id === on ? "page" : null },
+      icon(name), h("span", {}, label))));
+}
+function phoneMenuRow(id) {
+  const label = PAGES.find((p) => p[0] === id)?.[1] || id;
+  const end = [];
+  if (id === "joins" || id === "content") {
+    const n = Number(state.badges[id] || 0);
+    end.push(h("span", { "data-badge-wrap": id, hidden: !n }, h("span", { class: "count", "data-badge": id }, n ? String(n) : "")));
+  }
+  if (id === "videocalls") end.push(h("span", { class: "ph-pill good", "data-vc-live": "", hidden: !state.vcOnline }, "Live"));
+  end.push(h("span", { class: "chev", "aria-hidden": "true" }, icon("chevr")));
+  return h("a", { href: `#${id}`, class: "ph-row" },
+    h("span", { class: "ph-tile" + (PHONE_GOLD.has(id) ? " g" : "") }, icon(NAV_ICON[id] || "overview")),
+    h("span", { class: "tx" }, h("b", {}, label)),
+    h("span", { class: "ph-val" }, end));
+}
+function appearanceCard() {
+  const theme = document.documentElement.dataset.theme || "system";
+  const opts = [["light", "Light", "sun"], ["dark", "Dark", "moon"], ["system", "System", "auto"]];
+  return h("section", { class: "card appearance" },
+    h("div", { class: "ph-row appearance-h" }, h("span", { class: "ph-tile" }, icon("sun")), h("b", {}, "Appearance")),
+    h("div", { class: "seg", "data-n": "3", "data-theme-seg": "", role: "radiogroup", "aria-label": "Appearance" },
+      opts.map(([id, label, name]) => h("button", { type: "button", class: "seg-btn" + (id === theme ? " on" : ""), role: "radio", "aria-checked": String(id === theme),
+        onclick: () => applyTheme(id, true) }, icon(name), " ", label))),
+    h("p", { class: "foot" }, "System follows your iPhone's light or dark setting."));
+}
+function phoneMenuBody() {
+  const groups = [
+    ["", ["overview", "analytics"]],
+    ["Publishing", ["tg-create", "content", "calendar", "media", "tg-paid"]],
+    ["VIP audience", ["subscribers", "joins", "moderation"]],
+    ["Automation", ["automation", "videocalls", "settings", "bots"]],
+    ["System", ["account", "security", "activity"]],
+  ];
+  const blocks = [appearanceCard()];
+  for (const [title, ids] of groups) {
+    const visible = ids.filter(pageVisible);
+    if (!visible.length) continue;
+    if (title) blocks.push(h("p", { class: "phone-sec" }, title));
+    blocks.push(h("section", { class: "card flush" }, h("div", { class: "ph-list" }, visible.map((id) => phoneMenuRow(id)))));
+  }
+  blocks.push(h("button", { type: "button", class: "btn glassy signout", onclick: signOut }, "Sign out"));
+  return blocks;
+}
+
 const NAV_ICON = {
   overview: "overview", "tg-create": "create", content: "scheduled", calendar: "calendar", media: "media", "tg-paid": "paid",
   subscribers: "subscribers", joins: "join", moderation: "moderation", automation: "automations", videocalls: "videocalls",
@@ -272,13 +379,26 @@ const ICONS = {
   admin: "M12 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
   security: "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4",
   activity: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+  sun: "M16 12a4 4 0 1 1-8 0a4 4 0 1 1 8 0M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7",
+  moon: "M20 14.5A8.5 8.5 0 0 1 9.5 4a7 7 0 0 0 10.5 10.5z",
+  chevr: "M9.5 5.5l6.5 6.5-6.5 6.5",
   down: "M6 9l6 6 6-6",
   eye: "M2 12c2-4 5.5-7 10-7s8 3 10 7c-2 4-5.5 7-10 7S4 16 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z",
   alert: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 8v5M12 16h.01",
 };
 function icon(name) {
-  return s("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" },
-    s("path", { d: ICONS[name] || "" }));
+  const svg = s("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+  if (name === "more") {
+    for (const cx of [6, 12, 18]) svg.append(s("circle", { cx: String(cx), cy: "12", r: "1.6", fill: "currentColor", stroke: "none" }));
+    return svg;
+  }
+  if (name === "auto") {
+    svg.append(s("circle", { cx: "12", cy: "12", r: "8.5" }));
+    svg.append(s("path", { d: "M12 3.5a8.5 8.5 0 0 0 0 17z", fill: "currentColor" }));
+    return svg;
+  }
+  svg.append(s("path", { d: ICONS[name] || "" }));
+  return svg;
 }
 
 function navGroupsOpen() {
@@ -294,8 +414,10 @@ function greetingWord() {
   return "Good evening";
 }
 function paintClock() {
-  const text = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
-  document.querySelectorAll("[data-clock]").forEach((el) => { el.textContent = text; });
+  const now = new Date();
+  const h24 = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  const h12 = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).format(now);
+  document.querySelectorAll("[data-clock]").forEach((el) => { el.textContent = el.dataset.clock === "12" ? `${h12} IST` : h24; });
 }
 function startClock() {
   paintClock();
@@ -314,8 +436,10 @@ function paintBadges() {
   if (live) live.hidden = !state.vcOnline;
   const label = document.querySelector("[data-worker-label]");
   const pip = document.querySelector("[data-worker-pip]");
+  const pill = document.querySelector("[data-worker-pill]");
   if (label) label.textContent = !state.workerKnown ? "Checking status" : state.workerOk ? "All systems normal" : "Worker not seen recently";
-  if (pip) pip.className = !state.workerKnown ? "pip off" : state.workerOk ? "pip" : "pip warn";
+  if (pip) pip.className = pip.dataset.workerPip === "dot" ? "dot" : (!state.workerKnown ? "pip off" : state.workerOk ? "pip" : "pip warn");
+  if (pill) pill.className = "ph-pill" + (!state.workerKnown ? "" : state.workerOk ? " good" : " bad");
 }
 let navMetaAt = 0;
 function refreshNavMeta() {
@@ -418,7 +542,7 @@ async function renderLogin(message) {
   const err = message ? h("div", { class: "banner b-bad", role: "alert" }, message) : null;
   let busy = false;
   const submit = h("button", { type: "submit", class: "btn btn-gold btn-lg w-full" }, "Sign in");
-  const form = h("form", { class: "login-form", onsubmit: async (e) => {
+  const form = h("form", { class: "login-form" + (phone ? " glass" : ""), onsubmit: async (e) => {
     e.preventDefault();
     if (busy) return;
     busy = true;
@@ -433,13 +557,13 @@ async function renderLogin(message) {
     h("div", { class: "field" }, h("label", { for: "pw" }, "Password"), h("div", { class: "pw-wrap" }, pw, eye)),
     submit);
   const hero = h("div", { class: "login-hero" },
-    h("span", { class: "mark mark-lg" }, "S"),
+    h("span", { class: "mark mark-lg" }, phone ? h("span", { class: "mark-letter" }, "S") : "S"),
     h("h1", { class: "disp disp-xl" }, "Shakhira ", h("i", {}, "Admin")),
     h("p", { class: "faint sm" }, phone ? "Sign in to manage your channel, group, VIP and bots." : "Control panel for your channel, group, VIP and bots."));
   const note = h("p", { class: "faint xs center" }, "Times are shown in India time (IST). Sessions last 12 hours.");
   const card = phone
     ? h("div", { class: "shell-phone sk login-phone" },
-      h("span", { class: "orb orb-a", "aria-hidden": "true" }), h("span", { class: "orb orb-b", "aria-hidden": "true" }),
+      ambients(),
       h("main", { class: "login-phone-main" }, hero, err, form, note))
     : h("div", { class: "sk login-wrap" },
       h("span", { class: "orb orb-a", "aria-hidden": "true" }), h("span", { class: "orb orb-b", "aria-hidden": "true" }),
@@ -452,16 +576,19 @@ async function renderLogin(message) {
 function renderShell(active) {
   state.page = active;
   state.menu = false;
-  const title = PAGES.find((p) => p[0] === active)?.[1] || "";
+  const title = active === "menu" ? "Menu" : (isPhone() && active === "media" ? "Media" : (PAGES.find((p) => p[0] === active)?.[1] || ""));
   const main = h("main", { id: "main" });
   if (isPhone()) {
     main.className = "pv";
     put(document.getElementById("app"), h("div", { class: "shell-phone sk" },
-      h("header", { class: "mbar" },
-        h("a", { class: "brand", href: "#overview", "aria-label": "Overview" }, h("span", { class: "mark" }, "S")),
-        h("h1", {}, title),
-        h("button", { type: "button", class: "btn btn-sm btn-ghost", "aria-label": "Open menu", onclick: toggleMenu }, "Menu")),
-      main));
+      ambients(),
+      h("div", { class: "phone-scroll" },
+        h("header", { class: "phone-top" },
+          h("div", { class: "titlebar" },
+            h("h1", { class: "large" }, title),
+            active === "overview" ? themeButton() : null)),
+        main),
+      phoneTabbar(active)));
   } else {
     main.className = "content";
     put(document.getElementById("app"), h("div", { class: "app sk" },
@@ -490,6 +617,14 @@ async function route() {
   if (typeof cancelThumbs === "function") cancelThumbs();
   const raw = (location.hash || "#overview").slice(1).split(/[?/]/)[0];
   const id = ROUTE_ALIAS[raw] || raw;
+  if (id === "menu") {
+    if (!isPhone()) { location.hash = "#overview"; return; }
+    const main = renderShell("menu");
+    put(main, h("p", { class: "sub" }, "Everything in Shakhira Admin, one tap away."), phoneMenuBody());
+    refreshNavMeta();
+    paintClock();
+    return;
+  }
   const page = PAGES.find((p) => p[0] === id) || PAGES[0];
   const main = renderShell(page[0]);
   main.append(h("p", { class: "muted" }, "Loading…"));
@@ -529,25 +664,34 @@ async function pageOverview(main) {
     kpi("Scheduled posts", num(o.scheduled_count), "waiting to publish"),
     kpi("Video calls", vc ? (vc.online ? "Online" : "Offline") : "—", book ? `${num(book.totals?.paid_count || 0)} paid · ${num(book.totals?.stars_paid || 0)} ⭐` : "status unavailable"),
   ];
-  const greet = h("section", { class: "card" },
+  const greetActions = h("div", { class: "row" },
+    h("a", { class: "btn btn-gold btn-sm", href: "#tg-create" }, "Create post"),
+    h("a", { class: "btn btn-sm btn-ghost", href: "#videocalls" }, "Video calls"),
+    h("a", { class: "btn btn-sm btn-ghost", href: "#joins" }, "Join requests"),
+    can("backup") ? h("button", { type: "button", class: "btn btn-sm btn-ghost", onclick: async () => { if (await act(() => api("/api/backup/now", { method: "POST" }), "Backup stored")) route(); } }, "Back up now") : null);
+  const greet = h("section", { class: "card" + (isPhone() ? " greet-note" : "") },
     h("p", { class: "eyebrow" }, "Overview"),
     h("h2", { class: "disp greet" }, `${greetingWord()} — ${needs ? `${needs} thing${needs === 1 ? "" : "s"} need you` : "you're all caught up"}`),
     h("p", { class: "faint" }, `Automatic posts: ${(o.poster_slots_ist || []).join(" and ") || "—"} daily. Worker last seen ${o.worker_last_seen ? ago(o.worker_last_seen) : "never"}.`),
-    h("div", { class: "row" },
-      h("a", { class: "btn btn-gold btn-sm", href: "#tg-create" }, "Create post"),
-      h("a", { class: "btn btn-sm btn-ghost", href: "#videocalls" }, "Video calls"),
-      h("a", { class: "btn btn-sm btn-ghost", href: "#joins" }, "Join requests"),
-      can("backup") ? h("button", { type: "button", class: "btn btn-sm btn-ghost", onclick: async () => { if (await act(() => api("/api/backup/now", { method: "POST" }), "Backup stored")) route(); } }, "Back up now") : null));
-  const chart = h("section", { class: "card", "aria-labelledby": "stars-h" },
-    h("div", { class: "card-h" },
-      h("div", {}, h("h3", { id: "stars-h" }, "Stars per day"), h("p", { class: "sub" }, `${num(starTotal)} ⭐ in the last ${span} UTC days`)),
-      h("div", { class: "seg", role: "tablist", "aria-label": "Chart range" }, [7, 14, 30].map((n) =>
-        h("button", { type: "button", class: n === span ? "on" : "", role: "tab", "aria-selected": String(n === span),
-          onclick: () => { location.hash = n === 30 ? "#overview" : `#overview?days=${n}`; } }, n + "d")))),
-    barChart(points, { unit: " ⭐", empty: "No payments recorded by this system yet" }));
+    isPhone() ? null : greetActions);
+  const rangeSeg = h("div", { class: "seg", "data-n": "3", role: "tablist", "aria-label": "Chart range" }, [7, 14, 30].map((n) =>
+    h("button", { type: "button", class: "seg-btn" + (n === span ? " on" : ""), role: "tab", "aria-selected": String(n === span),
+      onclick: () => { location.hash = n === 30 ? "#overview" : `#overview?days=${n}`; } }, n + "d")));
+  const bars = barChart(points, { unit: " ⭐", empty: "No payments recorded by this system yet" });
+  const chart = isPhone()
+    ? h("section", { class: "card", "aria-labelledby": "stars-h" },
+      h("p", { class: "eyebrow", id: "stars-h" }, "Stars received · last 30 days"),
+      h("div", { class: "star-hero" }, h("span", { class: "numgrad" }, num(o.stars_30d)), h("span", { class: "star-mark", "aria-hidden": "true" }, "⭐")),
+      h("p", { class: "t2" }, `${num(starTotal)} ⭐ in the last ${span} UTC days`),
+      rangeSeg, bars)
+    : h("section", { class: "card", "aria-labelledby": "stars-h" },
+      h("div", { class: "card-h" },
+        h("div", {}, h("h3", { id: "stars-h" }, "Stars per day"), h("p", { class: "sub" }, `${num(starTotal)} ⭐ in the last ${span} UTC days`)),
+        rangeSeg),
+      bars);
   const attention = h("section", { class: "card", "aria-labelledby": "att-h" },
     h("div", { class: "card-h" },
-      h("div", {}, h("h3", { id: "att-h" }, "Needs attention"), h("p", { class: "sub" }, "Failed or stuck posts")),
+      h("div", {}, h("h3", { id: "att-h", class: isPhone() ? "ph-hide" : "" }, "Needs attention"), h("p", { class: "sub" }, "Failed or stuck posts")),
       h("a", { class: "link sm", href: "#content" }, "All posts")),
     o.attention.length ? h("div", { class: "col" }, o.attention.map((a) => h("div", { class: "well" },
       h("div", { class: "row between" },
@@ -561,18 +705,59 @@ async function pageOverview(main) {
         } }, "Retry") : null,
         h("a", { class: "btn btn-sm btn-ghost", href: "#content" }, "Open")))))
       : h("div", { class: "empty" }, h("h4", {}, "All clear"), h("p", {}, "No failed or stuck posts right now.")));
-  const upcoming = h("section", { class: "card" }, h("h2", {}, "Coming up"),
+  const upcoming = h("section", { class: "card" + (isPhone() ? " flush" : "") }, h("h2", { class: isPhone() ? "ph-hide" : "" }, "Coming up"),
     o.upcoming.length ? h("ul", { class: "list" }, o.upcoming.map((i) => h("li", {},
       h("div", {}, h("div", { class: "clip" }, i.text || KIND_LABEL[i.kind]), h("div", { class: "small muted" }, `${KIND_LABEL[i.kind]} → ${targetName(i.target).toLowerCase()}`)),
       h("span", { class: "small" }, when(i.scheduled_at))))) : h("p", { class: "empty" }, "Nothing scheduled"));
   const phoneVideo = vc ? h("section", { class: "card vc-hero" },
-    h("p", { class: "eyebrow" }, "Video calls"),
-    h("div", { class: "disp vc-word" }, vc.online ? "Online" : "Offline"),
-    h("button", { class: "switch xl", type: "button", role: "switch", "aria-checked": String(!!vc.online), "aria-label": "Online for video calls",
-      onclick: async () => {
-        if (await act(() => api("/api/videocall", { method: "PUT", body: { ...vc, online: !vc.online, online_action: "set" } }), vc.online ? "Offline" : "Online now")) route();
-      } }),
-    h("a", { class: "btn btn-sm btn-ghost", href: "#videocalls" }, "Open video calls")) : null;
+    h("div", { class: "hero-vc" },
+      h("div", {},
+        h("p", { class: "eyebrow" }, "Video calls"),
+        h("div", { class: "vcword" }, vc.online ? "Online" : "Offline"),
+        h("p", { class: "t2" }, book ? `${num(book.totals?.paid_count || 0)} paid · ${num(book.totals?.stars_paid || 0)} ⭐` : "status unavailable")),
+      h("button", { class: "switch xl", type: "button", role: "switch", "aria-checked": String(!!vc.online), "aria-label": "Online for video calls",
+        onclick: async () => {
+          if (await act(() => api("/api/videocall", { method: "PUT", body: { ...vc, online: !vc.online, online_action: "set" } }), vc.online ? "Offline" : "Online now")) route();
+        } })),
+    h("a", { class: "btn glassy", href: "#videocalls" }, "Open video calls ", icon("chevr"))) : null;
+  const quick = h("div", { class: "quick" },
+    h("a", { class: "chip-btn", href: "#tg-create" }, icon("create"), "Create post"),
+    h("a", { class: "chip-btn", href: "#joins" }, icon("join"), "Join requests"),
+    can("backup") ? h("button", { type: "button", class: "chip-btn", onclick: async () => { if (await act(() => api("/api/backup/now", { method: "POST" }), "Backup stored")) route(); } }, icon("scheduled"), "Back up now") : null);
+  if (isPhone()) {
+    put(main,
+      o.environment === "staging" || ["simulated", "preview", "locked"].includes(o.automation) ? h("div", { class: "banner warn" },
+        `${String(o.environment || "").toUpperCase()}: ` + (o.automation === "preview"
+          ? "automation sends only to the private preview chat. Nothing reaches the channels or members."
+          : o.automation === "locked" ? (o.environment === "production"
+            ? "read-only mode. Posting, payments and member actions are off until approved; viewing, member sync and backups are active."
+            : "a bot token is set but no preview chat, so automation is paused.")
+          : o.automation === "simulated" ? "automation is simulated (no bot token). Nothing is sent to Telegram."
+          : "automation is live.")) : null,
+      offCount === Object.keys(o.features || {}).length
+        ? h("div", { class: "banner warn" }, "All automated features are switched off. Turn them on one by one in Features & settings once the worker is running.")
+        : null,
+      h("div", { class: "statusline" },
+        h("span", { class: "ph-pill" + (state.workerOk ? " good" : state.workerKnown ? " bad" : ""), "data-worker-pill": "" },
+          h("span", { class: "dot", "data-worker-pip": "dot" }),
+          h("span", { "data-worker-label": "" }, state.workerKnown ? (state.workerOk ? "All systems normal" : "Worker not seen recently") : "Checking status")),
+        h("span", { class: "ph-pill" }, icon("scheduled"), h("span", { "data-clock": "12" }, ""))),
+      chart,
+      phoneVideo,
+      h("div", { class: "phone-kpis" },
+        kpi("Monthly members", num(o.members?.monthly), "known to this system"),
+        kpi("Scheduled posts", num(o.scheduled_count), "waiting to publish")),
+      h("p", { class: "phone-sec" }, "Needs attention"),
+      attention,
+      h("p", { class: "phone-sec" }, "Coming up"),
+      upcoming,
+      h("p", { class: "phone-sec" }, "Quick actions"),
+      quick,
+      greet,
+      can("telegram_status") ? telegramCard() : null);
+    paintClock();
+    return;
+  }
   put(main,
     o.environment === "staging" || ["simulated", "preview", "locked"].includes(o.automation) ? h("div", { class: "banner warn" },
       `${String(o.environment || "").toUpperCase()}: ` + (o.automation === "preview"
@@ -586,9 +771,8 @@ async function pageOverview(main) {
       ? h("div", { class: "banner warn" }, "All automated features are switched off. Turn them on one by one in Features & settings once the worker is running.")
       : null,
     greet,
-    isPhone() ? h("div", { class: "hs" }, kpis) : h("div", { class: "grid g-kpi" }, kpis),
-    isPhone() ? phoneVideo : null,
-    isPhone() ? h("div", { class: "col" }, chart, attention) : h("div", { class: "grid g-main" }, chart, attention),
+    h("div", { class: "grid g-kpi" }, kpis),
+    h("div", { class: "grid g-main" }, chart, attention),
     upcoming,
     can("telegram_status") ? telegramCard() : null);
 }
@@ -1130,6 +1314,9 @@ async function pageActivity(main) {
 
 // ---------- start ----------
 
+applyTheme(readTheme());
+const themeQuery = matchMedia("(prefers-color-scheme: dark)");
+themeQuery.addEventListener("change", () => { if (document.documentElement.dataset.theme === "system") applyTheme("system"); });
 const phoneQuery = matchMedia(PHONE_QUERY);
 phoneQuery.addEventListener("change", () => { if (state.user) route(); else renderLogin(); });
 window.addEventListener("hashchange", route);
@@ -1254,7 +1441,7 @@ function renderTelegramHtml(src) {
 // Upload folder from Automations → Media sources: paid media → paid-media/, VIP → vip/…, otherwise public/…
 async function uploadFolderFor(kind, target, file) {
   let src = {};
-  try { src = (await api("/api/media/sources")).sources; } catch { /* defaults below */ }
+  try { src = (await api("/api/media/sources")).sources || {}; } catch { /* defaults below */ }
   const video = file.type.startsWith("video/") || file.type === "image/gif";
   if (kind === "paid_media") return `${src.paid_media || "paid-media"}/${video ? "videos" : "photos"}`.replace(/\/(photos|videos)\/(photos|videos)$/, "/$1");
   const raw = String(target).split("|").pop();
@@ -1696,7 +1883,13 @@ async function pageVideoCalls(main) {
   const channel = h("input", { type: "checkbox", checked: !!cfg.promo.channel_enabled });
   const group = h("input", { type: "checkbox", checked: !!cfg.promo.group_enabled });
   const vip = h("input", { type: "checkbox", checked: !!cfg.promo.vip_enabled });
-  const interval = h("select", {}, ["24", "12", "4", "1"].map((n) => h("option", { value: n, selected: String(cfg.promo.interval_hours || 24) === n }, { 24: "Every 24 hours", 12: "Every 12 hours", 4: "Every 4 hours", 1: "Every 1 hour" }[n])));
+  const interval = h("select", { class: isPhone() ? "ph-sr" : "" }, ["24", "12", "4", "1"].map((n) => h("option", { value: n, selected: String(cfg.promo.interval_hours || 24) === n }, { 24: "Every 24 hours", 12: "Every 12 hours", 4: "Every 4 hours", 1: "Every 1 hour" }[n])));
+  const intervalSeg = isPhone() ? h("div", { class: "seg", "data-n": "4", role: "tablist", "aria-label": "How often" },
+    ["1", "4", "12", "24"].map((n) => h("button", { type: "button", class: "seg-btn" + (String(cfg.promo.interval_hours || 24) === n ? " on" : ""), "data-hours": n,
+      onclick: () => {
+        interval.value = n;
+        intervalSeg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.hours === n));
+      } }, n === "1" ? "1 hr" : `${n} hrs`))) : null;
   const time = h("input", { type: "time", value: cfg.promo.time_ist || "21:00", required: true });
   const text = h("textarea", { maxlength: 1000, required: true, rows: 5 }); text.value = cfg.promo.text || "";
   const username = h("input", { value: cfg.bot_username || "", placeholder: "ShakhiraVideoCallBot", maxlength: 32 });
@@ -1723,8 +1916,14 @@ async function pageVideoCalls(main) {
   };
   put(main,
     head("Video calls", "Paid 1-on-1 calls on @ShakhiraVideoCallBot. The call link is sent only in that bot's private chat."),
-    h("section", { class: "card vc-hero" }, h("h2", {}, "Online"),
-      h("div", { class: "toggle-row" }, h("div", {}, h("div", { class: "disp vc-word" }, cfg.online ? "Online now" : "Offline"), h("div", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open. Switching Online from off to on posts one invite straight away to each destination that is already ticked, and starts a 3-hour auto-off. If you leave it on, it turns itself off after 3 hours. Once that schedule is active, repeats are counted from the switch-on time, not from First time. If you save a newly ticked destination within 30 minutes of turning Online on, that destination also gets the first invite on the next check inside that window. Switching it off stops further invites. This switch starts off.")), online),
+    h("section", { class: "card vc-hero" },
+      isPhone() ? h("p", { class: "eyebrow" }, "Status") : null,
+      h("h2", { class: isPhone() ? "ph-hide" : "" }, "Online"),
+      h("div", { class: "toggle-row" }, h("div", {}, h("div", { class: "disp vc-word" }, cfg.online ? "Online now" : "Offline"), isPhone() ? null : h("div", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open. Switching Online from off to on posts one invite straight away to each destination that is already ticked, and starts a 3-hour auto-off. If you leave it on, it turns itself off after 3 hours. Once that schedule is active, repeats are counted from the switch-on time, not from First time. If you save a newly ticked destination within 30 minutes of turning Online on, that destination also gets the first invite on the next check inside that window. Switching it off stops further invites. This switch starts off.")), online),
+      isPhone() ? h("div", { class: "statusline" },
+        h("span", { class: "ph-pill accent" }, icon("scheduled"), "3-hour auto-off"),
+        h("span", { class: "ph-pill accent" }, icon("scheduled"), "Invites deleted after 15 min")) : null,
+      isPhone() ? h("p", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open. Switching Online from off to on posts one invite straight away to each destination that is already ticked, and starts a 3-hour auto-off. If you leave it on, it turns itself off after 3 hours. Once that schedule is active, repeats are counted from the switch-on time, not from First time. If you save a newly ticked destination within 30 minutes of turning Online on, that destination also gets the first invite on the next check inside that window. Switching it off stops further invites. This switch starts off.") : null,
       h("div", { class: "row" },
         chip(cfg.vc_bot_configured ? "posted" : "pending", cfg.vc_bot_configured ? "VC bot token set" : "VC_BOT_TOKEN not set"),
         chip(cfg.webhook_secret_configured ? "posted" : "pending", cfg.webhook_secret_configured ? "Webhook secret set" : "VC_WEBHOOK_SECRET not set"),
@@ -1737,10 +1936,10 @@ async function pageVideoCalls(main) {
       h("h2", {}, "Promo post"),
       h("p", { class: "small muted" }, "The main bot can post this to the public channel, the VIP channel, and the free group. Each switch starts off, so nothing is posted until you turn one on. Stars are not charged in the post: each price button opens a private chat with the video-call bot, which sends the invoice there. Those buttons come from the price presets, for example 10⭐️/10minutes😊. A stored button label is not used on the post."),
       h("p", { class: "small muted" }, "After Online is switched on, photos come from the R2 folder named exactly auto VC and are sent as spoilers. Consecutive invites rotate, so the same image is not repeated when more than one photo is available. If that folder has no photo, a video in auto VC is used as a spoiler. If it has neither, the only fallback is a photo directly in public, public/photos, or public/auto-post — never VIP, paid, drafts, archive, or group. Each of those Online-schedule invites is deleted after 15 minutes."),
-      h("label", { class: "inline field" }, channel, " Post to the public channel"),
-      h("label", { class: "inline field" }, vip, " Post to the VIP channel"),
-      h("label", { class: "inline field" }, group, " Post to the free group"),
-      field("How often", interval, "Only every 1 hour, every 4 hours, every 12 hours, or every 24 hours. After Online is switched on, repeats follow this interval from the switch-on time, not from First time."),
+      h("label", { class: "inline field" + (isPhone() ? " ios-switch" : "") }, channel, " Post to the public channel"),
+      h("label", { class: "inline field" + (isPhone() ? " ios-switch" : "") }, vip, " Post to the VIP channel"),
+      h("label", { class: "inline field" + (isPhone() ? " ios-switch" : "") }, group, " Post to the free group"),
+      field("How often", isPhone() ? h("div", { class: "ph-interval" }, interval, intervalSeg) : interval, "Only every 1 hour, every 4 hours, every 12 hours, or every 24 hours. After Online is switched on, repeats follow this interval from the switch-on time, not from First time."),
       field("First time (India)", time, "Used for the older clock only, before this Online switch has been used. Switching Online off stops that clock. After Online goes from off to on, repeats start from the switch-on time and this field no longer sets them."),
       field("Text", text),
       field("Video-call bot username", username, "Leave blank to use VC_BOT_USERNAME, or ShakhiraVideoCallBot. Buttons open this bot, not a personal profile."),
