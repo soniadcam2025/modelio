@@ -1,5 +1,5 @@
 // Shakhira admin dashboard + send-only automation as a Cloudflare Worker (staging).
-// Same /api routes as dashboard/app.py, so the dashboard frontend is shared unchanged.
+// Same /api routes as dashboard/app.py. tg.lovcamx.online serves the Claude design UI; every other host serves dashboard/static.
 
 import { LoginLimiter, Sessions, constantTimeEqual, readCookie, verifyPassword } from "./auth.js";
 import { SupabaseDB } from "./pg.js";
@@ -13,7 +13,7 @@ import { SendOnlyTelegram } from "./telegram.js";
 import { bookingSummary, handleVcHostJoin, handleVcHostJoinById, handleVcJoin, handleVcWebhook, listBookings, loadVcConfig, refundBooking, registerVcWebhook, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, vcClient } from "./videocall.js";
 import { AdminAccount, AuthCheckError, PASSWORD_HASH_KEY, SESSIONS_AFTER_KEY } from "./account.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
-import BUNDLED_ASSETS from "./assets.generated.js";
+import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
 
 const SESSION_COOKIE = "sb_session";
 
@@ -660,14 +660,36 @@ export async function receiveForwardedUpdate(request, env, now = Math.floor(Date
   }
 }
 
-export function serveStatic(request, env) {
-  if (env.ASSETS) return env.ASSETS.fetch(request);
+// The Claude design UI is served only on this host. Every other host keeps the legacy dashboard.
+export const DESIGN_HOST = "tg.lovcamx.online";
+
+export function isDesignHost(hostname) {
+  return String(hostname || "").toLowerCase() === DESIGN_HOST;
+}
+
+function assetBody(file) {
+  if (file.encoding !== "base64") return file.body;
+  const bin = atob(file.body);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function serveBundled(request, assets) {
   const { pathname } = new URL(request.url);
-  const file = BUNDLED_ASSETS[pathname] || (pathname === "/index.html" ? BUNDLED_ASSETS["/"] : null);
+  const key = Object.prototype.hasOwnProperty.call(assets, pathname) ? pathname
+    : (pathname === "/index.html" && Object.prototype.hasOwnProperty.call(assets, "/") ? "/" : null);
+  const file = key ? assets[key] : null;
   if (!file || !["GET", "HEAD"].includes(request.method)) return new Response("Not found", { status: 404 });
-  return new Response(request.method === "HEAD" ? null : file.body, {
-    headers: { "content-type": file.type, "cache-control": pathname === "/" ? "no-cache" : "public, max-age=300" },
+  return new Response(request.method === "HEAD" ? null : assetBody(file), {
+    headers: { "content-type": file.type, "cache-control": key === "/" ? "no-cache" : "public, max-age=300" },
   });
+}
+
+export function serveStatic(request, env) {
+  if (isDesignHost(new URL(request.url).hostname)) return serveBundled(request, DESIGN_ASSETS);
+  if (env.ASSETS) return env.ASSETS.fetch(request);
+  return serveBundled(request, BUNDLED_ASSETS);
 }
 
 export async function receiveVcJoin(request, env, token, now = Math.floor(Date.now() / 1000)) {
