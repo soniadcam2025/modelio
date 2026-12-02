@@ -1,6 +1,8 @@
 // Paid 1-on-1 video calls on a separate bot (@ShakhiraVideoCallBot).
-// The main bot only sends the daily promo. This module never reads BOT_TOKEN and never calls setWebhook
+// The main bot only sends the promo post. This module never reads BOT_TOKEN and never calls setWebhook
 // on the main bot. Prices and switches live in settings ("vc:config"). Bookings live in vc_bookings.
+// A fan never receives Boss's phone number, Telegram username, or profile. The call button is a
+// worker-gated join link for that booking, not a Telegram user link and not a raw Jitsi URL.
 
 import { constantTimeEqual } from "./auth.js";
 import { OpsError } from "./ops.js";
@@ -9,16 +11,24 @@ import { TelegramError, VideoCallTelegram } from "./telegram.js";
 
 export const VC_CONFIG_KEY = "vc:config";
 export const OFFLINE_TEXT = "I'm offline right now, back soon 💋";
-export const DEFAULT_PROMO_TEXT = "Hey dear lovers,\nAre you ready to live with me one 2 one here?\nI am very much passionate to see you in call.\nTo make Video call Click here below";
+export const DEFAULT_PROMO_TEXT = "“Talk to Me💋”\nChoose VC from below 👇\n10⭐️/10minutes😊\n30⭐️/40minutes☺️\n90⭐️/100minutes🥳";
 export const DEFAULT_BUTTON = "📞 Video Call with me";
 export const DEFAULT_PRESETS = [
-  { minutes: 5, stars: 10 },
-  { minutes: 10, stars: 20 },
-  { minutes: 30, stars: 60 },
+  { minutes: 10, stars: 10 },
+  { minutes: 40, stars: 30 },
+  { minutes: 100, stars: 90 },
 ];
+export const GRACE_SECONDS = 30 * 60;
+export const GRID_SECONDS = 30 * 60;
+// Asia/Kolkata is UTC+5:30 all year. That offset is an exact multiple of 30 minutes, so the
+// IST :00/:30 grid is the same set of instants as the unix 30-minute grid.
+export const IST_OFFSET_SECONDS = 5 * 3600 + 30 * 60;
+const INTERVALS = [4, 12, 24];
 const AWAIT_SECONDS = 2 * 3600;
 const STAR_CAP = 100_000;
 const USERNAME = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
+const PRESET_FACE = { 10: "😊", 40: "☺️", 100: "🥳" };
+const INVALIDATED_TEXT = "This call was invalidated because it was not started within 30 minutes. To call again, tap the post and pay again.";
 
 export function randomSlug(length = 24) {
   const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -29,8 +39,8 @@ export function randomSlug(length = 24) {
   }
   return out.join("");
 }
-export function jitsiLink() {
-  return `https://meet.jit.si/${randomSlug(24)}`;
+export function jitsiLink(room = randomSlug(24)) {
+  return `https://meet.jit.si/${room}`;
 }
 
 const posInt = (v, name) => {
@@ -40,6 +50,12 @@ const posInt = (v, name) => {
   if (!Number.isSafeInteger(n)) throw new OpsError(`${name} must be a positive whole number`);
   return n;
 };
+
+function intervalHours(v) {
+  const n = Number(v ?? 24);
+  if (!INTERVALS.includes(n)) throw new OpsError("Promo interval must be 4, 12 or 24 hours");
+  return n;
+}
 
 function parsePresetList(raw) {
   const list = Array.isArray(raw) ? raw : String(raw ?? "").split(",").map((part) => {
@@ -85,6 +101,8 @@ export function validateVcConfig(body) {
     promo: {
       channel_enabled: promoIn.channel_enabled === true,
       group_enabled: promoIn.group_enabled === true,
+      vip_enabled: promoIn.vip_enabled === true,
+      interval_hours: intervalHours(promoIn.interval_hours ?? 24),
       time_ist: time,
       text,
       button_label: button,
@@ -98,10 +116,12 @@ function fallbackUsername(config) {
 }
 
 // Saved config, with defaults for anything missing or unreadable. Never throws.
+// Missing config stays offline, and channel, group and VIP promo stay off.
 export function normalizeVcConfig(raw, config = {}) {
   let saved = raw;
   if (typeof saved === "string") { try { saved = JSON.parse(saved); } catch { saved = {}; } }
   if (!saved || typeof saved !== "object") saved = {};
+  const savedPromo = saved.promo && typeof saved.promo === "object" ? saved.promo : {};
   try {
     const cfg = validateVcConfig({
       online: saved.online === true,
@@ -110,7 +130,15 @@ export function normalizeVcConfig(raw, config = {}) {
       max_minutes: saved.max_minutes ?? 120,
       other_stars_per_minute: saved.other_stars_per_minute ?? 2,
       presets: Array.isArray(saved.presets) ? saved.presets : undefined,
-      promo: { ...saved.promo, text: saved.promo?.text || DEFAULT_PROMO_TEXT, button_label: saved.promo?.button_label || DEFAULT_BUTTON },
+      promo: {
+        channel_enabled: savedPromo.channel_enabled === true,
+        group_enabled: savedPromo.group_enabled === true,
+        vip_enabled: savedPromo.vip_enabled === true,
+        interval_hours: INTERVALS.includes(Number(savedPromo.interval_hours)) ? Number(savedPromo.interval_hours) : 24,
+        time_ist: savedPromo.time_ist,
+        text: savedPromo.text || DEFAULT_PROMO_TEXT,
+        button_label: savedPromo.button_label || DEFAULT_BUTTON,
+      },
     });
     cfg.bot_username = cfg.bot_username || fallbackUsername(config);
     return cfg;
@@ -128,7 +156,7 @@ export async function saveVcConfig(ops, body, actor, config = {}) {
   const cfg = validateVcConfig(body);
   cfg.bot_username = cfg.bot_username || fallbackUsername(config);
   await ops.setSetting(VC_CONFIG_KEY, JSON.stringify(cfg));
-  await ops.audit(actor, "vc_config", `online ${cfg.online ? "on" : "off"}; promo channel ${cfg.promo.channel_enabled ? "on" : "off"}, group ${cfg.promo.group_enabled ? "on" : "off"}`);
+  await ops.audit(actor, "vc_config", `online ${cfg.online ? "on" : "off"}; promo channel ${cfg.promo.channel_enabled ? "on" : "off"}, group ${cfg.promo.group_enabled ? "on" : "off"}, vip ${cfg.promo.vip_enabled ? "on" : "off"}; every ${cfg.promo.interval_hours}h`);
   return cfg;
 }
 
@@ -162,9 +190,67 @@ export function istToUtcHHMM(ist) {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
+// UTC clock times for one IST anchor, repeated every 4, 12 or 24 hours. 24 keeps the single daily post.
+export function promoUtcTimes(timeIst, interval = 24) {
+  const step = intervalHours(interval);
+  const [h, m] = istToUtcHHMM(timeIst).split(":").map(Number);
+  const times = [];
+  for (let i = 0; i < 24 / step; i++) {
+    const total = (h * 60 + m + i * step * 60) % 1440;
+    times.push(`${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`);
+  }
+  return times;
+}
+
+export function formatSlotIst(epochSeconds) {
+  const shifted = new Date((Number(epochSeconds) + IST_OFFSET_SECONDS) * 1000);
+  const h = shifted.getUTCHours();
+  const m = shifted.getUTCMinutes();
+  const suffix = h < 12 ? "am" : "pm";
+  const h12 = h % 12 || 12;
+  return m === 0 ? `${h12}${suffix}` : `${h12}:${String(m).padStart(2, "0")}${suffix}`;
+}
+
+// Lock from the slot start. A 10-minute call holds 30 minutes; 40 holds 40; 100 holds 100.
+export function lockSeconds(minutes) {
+  return Math.max(30, Number(minutes)) * 60;
+}
+
+// Next IST :00 or :30 that has not already started. An exact grid instant is included.
+export function nextGridStart(now) {
+  const t = Number(now);
+  const rem = ((t % GRID_SECONDS) + GRID_SECONDS) % GRID_SECONDS;
+  return rem === 0 ? t : t + (GRID_SECONDS - rem);
+}
+
+function rangesOverlap(aStart, aEnd, bStart, bEnd) {
+  return aStart < bEnd && bStart < aEnd;
+}
+
+// Half-open [slot, lock_end). A lock that ends at 8:30 does not block an 8:30 start.
+export function nextFreeSlot(now, minutes, locks) {
+  const dur = lockSeconds(minutes);
+  let start = nextGridStart(now);
+  for (let i = 0; i < 14 * 48; i++) {
+    const end = start + dur;
+    const blocked = (locks || []).some((l) => rangesOverlap(start, end, Number(l.slot_start), Number(l.lock_end)));
+    if (!blocked) return { slot_start: start, lock_end: end };
+    start += GRID_SECONDS;
+  }
+  return null;
+}
+
+export function presetButtonLabel(preset) {
+  return `${preset.stars}⭐️/${preset.minutes}minutes${PRESET_FACE[preset.minutes] || ""}`;
+}
+
 export function payloadFor(minutes) { return `m:${minutes}`; }
 export function minutesFromPayload(payload) {
   const m = /^m:([1-9]\d{0,4})$/.exec(String(payload || ""));
+  return m ? Number(m[1]) : null;
+}
+export function minutesFromStart(payload) {
+  const m = /^m([1-9]\d{0,4})$/.exec(String(payload || ""));
   return m ? Number(m[1]) : null;
 }
 
@@ -183,7 +269,11 @@ function menuMarkup(cfg) {
   return { inline_keyboard: rows };
 }
 const startText = (cfg) => `Choose how long you want the video call.\nOther: any whole number from ${cfg.min_minutes} to ${cfg.max_minutes} minutes.`;
-const isStart = (text) => /^\/start(?:@\w+)?(?:\s+\S+)?$/i.test(String(text || "").trim());
+function startCommand(text) {
+  const m = /^\/start(?:@\w+)?(?:\s+(\S+))?$/i.exec(String(text || "").trim());
+  if (!m) return null;
+  return m[1] || "";
+}
 
 function chatAllowed(config, userId) {
   if (!config.requirePreview) return true;
@@ -194,7 +284,9 @@ function promoMessage(vc, chatId) {
   return {
     chat_id: chatId,
     text: vc.promo.text,
-    reply_markup: { inline_keyboard: [[{ text: vc.promo.button_label, url: `https://t.me/${vc.bot_username}?start=vc` }]] },
+    reply_markup: {
+      inline_keyboard: (vc.presets || []).map((p) => [{ text: presetButtonLabel(p), url: `https://t.me/${vc.bot_username}?start=m${p.minutes}` }]),
+    },
   };
 }
 
@@ -217,14 +309,29 @@ async function showMenu(tg, chatId, cfg) {
   await tg.call("sendMessage", { chat_id: chatId, text: startText(cfg), reply_markup: menuMarkup(cfg) });
 }
 
-function fanText(minutes, link) {
-  return `Your ${minutes}-minute video call is booked.\nJoin here: ${link}\nThis call is for ${minutes} minutes.`;
+export function fanBookingText(slotLabel) {
+  return `Hey buddy 👋🏻\nYour Private Call 📞 booked successfully\nHere is your slots 🎰\nStart call me 🤙 at 🕗 ${slotLabel} IST\nNote: you have to call me after the given time to get me available then, remember dear 30minutes has the grace period. After this I will be busy and the call will invalidate😇`;
 }
 function adminText(row) {
   const name = row.first_name || "Fan";
   const user = row.username ? `@${row.username}` : "(no username)";
-  return `Video call booked\nFan: ${name} (${user})\nUser id: ${row.user_id}\nMinutes: ${row.minutes}\nStars: ${row.stars}\nLink: ${row.link}`;
+  return `Video call booked\nFan: ${name} (${user})\nUser id: ${row.user_id}\nOption: ${row.minutes} min / ${row.stars} ⭐\nSlot: ${formatSlotIst(row.slot_start)} IST\nLock end: ${formatSlotIst(row.lock_end)} IST`;
 }
+function adminMarkup(origin, hostToken) {
+  return { inline_keyboard: [[{ text: "JOIN THE CALL", url: `${origin}/vc/host/${hostToken}` }]] };
+}
+function bookingTokens() {
+  const join = randomSlug(32);
+  let host = randomSlug(32);
+  while (host === join) host = randomSlug(32);
+  return { join, host };
+}
+function gridTicks(slotStart, lockEnd) {
+  const ticks = [];
+  for (let t = Number(slotStart); t < Number(lockEnd); t += GRID_SECONDS) ticks.push(t);
+  return ticks;
+}
+const claimConflict = (e) => /unique constraint|duplicate key|constraint failed/i.test(String(e && e.message || e));
 
 async function remember(ops, userId, state, now) {
   await ops.run("INSERT INTO vc_sessions (user_id, state, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at",
@@ -237,7 +344,70 @@ async function awaiting(ops, userId, now) {
 }
 const clearAwait = (ops, userId) => ops.run("DELETE FROM vc_sessions WHERE user_id = ?", userId);
 
-async function onPaid(tg, ops, config, cfg, msg, now, makeLink) {
+function startedAtOf(row) {
+  if (!row || row.started_at == null || row.started_at === "") return null;
+  return Number(row.started_at);
+}
+
+async function releaseExpired(ops, now) {
+  const rows = await ops.all("SELECT id, charge_id, started_at, minutes, slot_start FROM vc_bookings WHERE status = 'paid'");
+  for (const r of rows) {
+    const slot = r.slot_start == null || r.slot_start === "" ? null : Number(r.slot_start);
+    const started = startedAtOf(r);
+    if (slot != null && started == null && now > slot + GRACE_SECONDS) {
+      await ops.run("UPDATE vc_bookings SET status = 'invalidated' WHERE id = ? AND started_at IS NULL AND status = 'paid'", r.id);
+      await ops.run("DELETE FROM vc_slot_claims WHERE charge_id = ?", r.charge_id);
+    } else if (started != null && now >= started + Number(r.minutes) * 60) {
+      await ops.run("UPDATE vc_bookings SET status = 'ended' WHERE id = ? AND status = 'paid'", r.id);
+    }
+  }
+  await ops.run("DELETE FROM vc_slot_claims WHERE charge_id IN (SELECT charge_id FROM vc_bookings WHERE status IN ('invalidated', 'refunded', 'needs_review'))");
+}
+
+async function activeLocks(ops, now) {
+  await releaseExpired(ops, now);
+  const rows = await ops.all(`SELECT MIN(c.slot_start) AS slot_start, MAX(c.lock_end) AS lock_end, MAX(b.status) AS status, MAX(b.started_at) AS started_at
+    FROM vc_slot_claims c LEFT JOIN vc_bookings b ON b.charge_id = c.charge_id GROUP BY c.charge_id`);
+  return rows.filter((r) => {
+    if (r.status === "invalidated" || r.status === "refunded" || r.status === "needs_review") return false;
+    if (r.status != null && startedAtOf(r) == null && now > Number(r.slot_start) + GRACE_SECONDS) return false;
+    return true;
+  }).map((r) => ({ slot_start: Number(r.slot_start), lock_end: Number(r.lock_end) }));
+}
+
+async function heldSlot(ops, chargeId) {
+  const mine = await ops.one("SELECT MIN(slot_start) AS slot_start, MAX(lock_end) AS lock_end FROM vc_slot_claims WHERE charge_id = ?", chargeId);
+  if (!mine || mine.slot_start == null || mine.slot_start === "") return null;
+  return { slot_start: Number(mine.slot_start), lock_end: Number(mine.lock_end) };
+}
+
+// shakhira_exec runs one statement per request, so this cannot be a multi-statement transaction.
+// One INSERT of every 30-minute tick in [slot_start, lock_end) is the atomic reservation:
+// the primary key is the tick, and a conflict aborts the whole statement on Postgres and on SQLite.
+// No partial set of ticks is kept. The loser reads the locks again and takes the next free slot.
+async function claimSlot(ops, chargeId, minutes, now) {
+  const already = await heldSlot(ops, chargeId);
+  if (already) return already;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const slot = nextFreeSlot(now, minutes, await activeLocks(ops, now));
+    if (!slot) throw new Error("No open video-call slot");
+    const ticks = gridTicks(slot.slot_start, slot.lock_end);
+    if (!ticks.length) throw new Error("No open video-call slot");
+    try {
+      const claim = await ops.run(
+        `INSERT INTO vc_slot_claims (slot_start, charge_id, lock_end) VALUES ${ticks.map(() => "(?, ?, ?)").join(", ")}`,
+        ...ticks.flatMap((t) => [t, chargeId, slot.lock_end]));
+      if (claim.meta.changes === ticks.length) return slot;
+    } catch (e) {
+      if (!claimConflict(e)) throw e;
+    }
+    const mine = await heldSlot(ops, chargeId);
+    if (mine) return mine;
+  }
+  throw new Error("No open video-call slot");
+}
+
+async function onPaid(tg, ops, config, cfg, msg, now, makeRoom, joinOrigin) {
   const pay = msg.successful_payment;
   const from = msg.from || {};
   const chatId = msg.chat.id;
@@ -249,7 +419,6 @@ async function onPaid(tg, ops, config, cfg, msg, now, makeLink) {
     await ops.run("INSERT INTO vc_bookings (user_id, username, first_name, minutes, stars, charge_id, link, status, created_at) VALUES (?, ?, ?, ?, ?, ?, '', 'needs_review', ?) ON CONFLICT(charge_id) DO NOTHING",
       from.id, String(from.username || "").slice(0, 64), String(from.first_name || "").slice(0, 100), minutes || 0, Number(pay.total_amount) || 0, charge, now);
     const review = await ops.one("SELECT * FROM vc_bookings WHERE charge_id = ?", charge);
-    // A later delivery of the same charge must finish any notification the first attempt lost.
     if (review && review.status === "needs_review") {
       if (!Number(review.fan_notified)) {
         await tg.call("sendMessage", { chat_id: chatId, text: "I received a payment that doesn't match a current price. An admin will review it." });
@@ -264,28 +433,43 @@ async function onPaid(tg, ops, config, cfg, msg, now, makeLink) {
     }
     return { status: "needs_review" };
   }
-  const link = makeLink();
-  await ops.run("INSERT INTO vc_bookings (user_id, username, first_name, minutes, stars, charge_id, link, status, fan_notified, admin_notified, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', 0, 0, ?) ON CONFLICT(charge_id) DO NOTHING",
-    from.id, String(from.username || "").slice(0, 64), String(from.first_name || "").slice(0, 100), minutes, expected, charge, link, now);
-  const row = await ops.one("SELECT * FROM vc_bookings WHERE charge_id = ?", charge);
+  const origin = String(joinOrigin || "").replace(/\/$/, "");
+  if (!/^https:\/\//.test(origin)) throw new Error("join origin is not configured");
+  let row = await ops.one("SELECT * FROM vc_bookings WHERE charge_id = ?", charge);
+  if (!row) {
+    const slot = await claimSlot(ops, charge, minutes, now);
+    const tokens = bookingTokens();
+    const room = makeRoom();
+    const link = `${origin}/vc/join/${tokens.join}`;
+    await ops.run("INSERT INTO vc_bookings (user_id, username, first_name, minutes, stars, charge_id, link, status, fan_notified, admin_notified, created_at, slot_start, lock_end, join_token, host_token, room) VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', 0, 0, ?, ?, ?, ?, ?, ?) ON CONFLICT(charge_id) DO NOTHING",
+      from.id, String(from.username || "").slice(0, 64), String(from.first_name || "").slice(0, 100), minutes, expected, charge, link, now, slot.slot_start, slot.lock_end, tokens.join, tokens.host, room);
+    row = await ops.one("SELECT * FROM vc_bookings WHERE charge_id = ?", charge);
+    if (row && Number(row.slot_start) !== Number(slot.slot_start)) {
+      await ops.run("DELETE FROM vc_slot_claims WHERE charge_id = ? AND NOT (slot_start >= ? AND slot_start < ?)", charge, row.slot_start, row.lock_end);
+    }
+  }
   await clearAwait(ops, from.id);
   if (!Number(row.fan_notified)) {
-    await tg.call("sendMessage", { chat_id: chatId, text: fanText(row.minutes, row.link) });
+    await tg.call("sendMessage", {
+      chat_id: chatId,
+      text: fanBookingText(formatSlotIst(row.slot_start)),
+      reply_markup: { inline_keyboard: [[{ text: "CLICK TO CALL", url: row.link }]] },
+    });
     await ops.run("UPDATE vc_bookings SET fan_notified = 1 WHERE id = ?", row.id);
-    console.log("vc_booked", JSON.stringify({ user_id: from.id, minutes: row.minutes, stars: row.stars }));
+    console.log("vc_booked", JSON.stringify({ user_id: from.id, minutes: row.minutes, stars: row.stars, slot_start: Number(row.slot_start) }));
   }
   if (!Number(row.admin_notified)) {
     if (config.adminChatId && (!config.requirePreview || String(config.adminChatId) === String(config.previewChatId))) {
-      await tg.call("sendMessage", { chat_id: config.adminChatId, text: adminText(row) });
+      await tg.call("sendMessage", { chat_id: config.adminChatId, text: adminText(row), reply_markup: adminMarkup(origin, row.host_token) });
     }
     await ops.run("UPDATE vc_bookings SET admin_notified = 1 WHERE id = ?", row.id);
   }
-  return { status: "paid", id: row.id };
+  return { status: "paid", id: row.id, slot_start: Number(row.slot_start), lock_end: Number(row.lock_end) };
 }
 
 export async function handleVcUpdate(update, ctx) {
   const { ops, tg, config, now } = ctx;
-  const makeLink = ctx.makeLink || jitsiLink;
+  const makeRoom = ctx.makeRoom || (() => randomSlug(24));
   const cfg = ctx.vc || await loadVcConfig(ops, config);
 
   if (update.pre_checkout_query) {
@@ -325,14 +509,24 @@ export async function handleVcUpdate(update, ctx) {
   const msg = update.message;
   if (!msg || msg.chat?.type !== "private") return { kind: "ignored" };
   if (!chatAllowed(config, msg.from?.id)) return { kind: "ignored" };
-  if (msg.successful_payment) return onPaid(tg, ops, config, cfg, msg, now, makeLink);
+  if (msg.successful_payment) return onPaid(tg, ops, config, cfg, msg, now, makeRoom, ctx.joinOrigin);
 
   if (!cfg.online) {
     await tg.call("sendMessage", { chat_id: msg.chat.id, text: OFFLINE_TEXT });
     return { kind: "offline" };
   }
-  if (isStart(msg.text)) {
+  const started = startCommand(msg.text);
+  if (started !== null) {
     await clearAwait(ops, msg.from.id);
+    const minutes = minutesFromStart(started);
+    if (minutes) {
+      const preset = (cfg.presets || []).find((p) => p.minutes === minutes);
+      if (!preset || !(await sendInvoice(tg, msg.chat.id, cfg, minutes))) {
+        await tg.call("sendMessage", { chat_id: msg.chat.id, text: "That option isn't available. Send /start to see the current choices." });
+        return { kind: "stale" };
+      }
+      return { kind: "invoice", minutes, stars: preset.stars };
+    }
     await showMenu(tg, msg.chat.id, cfg);
     return { kind: "menu" };
   }
@@ -350,20 +544,110 @@ export async function handleVcUpdate(update, ctx) {
   return { kind: "hint" };
 }
 
+function joinPage(message, status) {
+  const safe = String(message).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  return new Response(`<!doctype html><meta name="robots" content="noindex"><title>Video call</title><p>${safe}</p>`, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" },
+  });
+}
+
+// The DM button points here. The Jitsi room name stays on the booking until this check passes.
+export async function handleVcJoin(ops, token, now) {
+  if (!/^[a-z0-9]{32}$/.test(String(token || ""))) return joinPage("This call link is not valid.", 404);
+  await releaseExpired(ops, now);
+  const row = await ops.one("SELECT * FROM vc_bookings WHERE join_token = ?", token);
+  if (!row || row.status === "needs_review" || row.slot_start == null || row.slot_start === "") return joinPage("This call link is not valid.", 404);
+  if (row.status === "refunded") return joinPage("This booking was refunded.", 403);
+  if (row.status === "invalidated") return joinPage(INVALIDATED_TEXT, 403);
+  if (row.status === "ended") return joinPage("This call has ended.", 403);
+  const slot = Number(row.slot_start);
+  let started = startedAtOf(row);
+  if (started == null) {
+    if (now < slot) return joinPage(`Please come back at ${formatSlotIst(slot)} IST. Joining is not open before your slot.`, 403);
+    if (now > slot + GRACE_SECONDS) {
+      await ops.run("UPDATE vc_bookings SET status = 'invalidated' WHERE id = ? AND started_at IS NULL AND status = 'paid'", row.id);
+      await ops.run("DELETE FROM vc_slot_claims WHERE charge_id = ?", row.charge_id);
+      return joinPage(INVALIDATED_TEXT, 403);
+    }
+    await ops.run("UPDATE vc_bookings SET started_at = ? WHERE id = ? AND started_at IS NULL AND status = 'paid'", now, row.id);
+    const fresh = await ops.one("SELECT started_at, status, room, minutes FROM vc_bookings WHERE id = ?", row.id);
+    if (!fresh || fresh.status === "invalidated" || fresh.status === "refunded") return joinPage(INVALIDATED_TEXT, 403);
+    started = startedAtOf(fresh);
+    row.room = fresh.room;
+    row.minutes = fresh.minutes;
+  }
+  if (started == null || now >= started + Number(row.minutes) * 60) {
+    await ops.run("UPDATE vc_bookings SET status = 'ended' WHERE id = ? AND status = 'paid'", row.id);
+    return joinPage("This call has ended.", 403);
+  }
+  return roomRedirect(row.room);
+}
+
+function roomRedirect(room) {
+  if (!/^[a-z0-9]{16,64}$/.test(String(room || ""))) return joinPage("This call link is not valid.", 404);
+  return new Response(null, {
+    status: 302,
+    headers: { location: jitsiLink(room), "referrer-policy": "no-referrer", "cache-control": "no-store" },
+  });
+}
+
+// Host link. Does not start the fan's timer and does not accept the fan's join token.
+// Before the fan starts, the room is open from the slot through the 30-minute grace.
+// After the fan starts, it stays open until the paid minutes end.
+async function admitHost(ops, row, now) {
+  if (!row || row.status === "needs_review" || row.slot_start == null || row.slot_start === "") return joinPage("This call link is not valid.", 404);
+  if (row.status === "refunded") return joinPage("This booking was refunded.", 403);
+  if (row.status === "invalidated") return joinPage(INVALIDATED_TEXT, 403);
+  if (row.status === "ended") return joinPage("This call has ended.", 403);
+  const slot = Number(row.slot_start);
+  if (now < slot) return joinPage(`Please come back at ${formatSlotIst(slot)} IST. The room is not open before the slot.`, 403);
+  const started = startedAtOf(row);
+  if (started == null && now > slot + GRACE_SECONDS) {
+    await ops.run("UPDATE vc_bookings SET status = 'invalidated' WHERE id = ? AND started_at IS NULL AND status = 'paid'", row.id);
+    await ops.run("DELETE FROM vc_slot_claims WHERE charge_id = ?", row.charge_id);
+    return joinPage(INVALIDATED_TEXT, 403);
+  }
+  if (started != null && now >= started + Number(row.minutes) * 60) {
+    await ops.run("UPDATE vc_bookings SET status = 'ended' WHERE id = ? AND status = 'paid'", row.id);
+    return joinPage("This call has ended.", 403);
+  }
+  return roomRedirect(row.room);
+}
+
+export async function handleVcHostJoin(ops, token, now) {
+  if (!/^[a-z0-9]{32}$/.test(String(token || ""))) return joinPage("This call link is not valid.", 404);
+  await releaseExpired(ops, now);
+  const row = await ops.one("SELECT * FROM vc_bookings WHERE host_token = ?", token);
+  return admitHost(ops, row, now);
+}
+
+export async function handleVcHostJoinById(ops, id, now) {
+  await releaseExpired(ops, now);
+  const row = await ops.one("SELECT * FROM vc_bookings WHERE id = ?", Number(id));
+  return admitHost(ops, row, now);
+}
+
+function missingChat(target) {
+  if (target === "group") return "GROUP_CHAT_ID is not set";
+  if (target === "vip") return "VIP_CHANNEL_ID is not set";
+  return "No chat is configured";
+}
+
 export async function sendDailyVcPromo(tg, ops, config, now) {
   const vc = await loadVcConfig(ops, config);
-  if (!vc.promo.channel_enabled && !vc.promo.group_enabled) return { skipped: "off" };
-  const utc = istToUtcHHMM(vc.promo.time_ist);
-  const slots = dueSlots([utc], now);
-  if (!slots.length) return { skipped: "waiting", utc };
+  if (!vc.promo.channel_enabled && !vc.promo.group_enabled && !vc.promo.vip_enabled) return { skipped: "off" };
+  const slots = dueSlots(promoUtcTimes(vc.promo.time_ist, vc.promo.interval_hours), now);
+  if (!slots.length) return { skipped: "waiting", utc: promoUtcTimes(vc.promo.time_ist, vc.promo.interval_hours) };
   const slot = slots[slots.length - 1].slot;
   const targets = [];
   if (vc.promo.channel_enabled) targets.push("public");
   if (vc.promo.group_enabled) targets.push("group");
+  if (vc.promo.vip_enabled) targets.push("vip");
   const results = {};
   for (const target of targets) {
     const chat = targetChat(config, target);
-    if (!chat) { results[target] = target === "group" ? "GROUP_CHAT_ID is not set" : "No chat is configured"; continue; }
+    if (!chat) { results[target] = missingChat(target); continue; }
     const key = `vc-promo:${target}:${slot}`;
     const claim = await ops.run("INSERT INTO auto_paid_runs (slot, created_at) VALUES (?, ?) ON CONFLICT DO NOTHING", key, now);
     if (claim.meta.changes !== 1) { results[target] = "already sent"; continue; }
@@ -371,8 +655,6 @@ export async function sendDailyVcPromo(tg, ops, config, now) {
       await tg.call("sendMessage", promoMessage(vc, chat));
       results[target] = "sent";
     } catch (e) {
-      // A lost response may already have posted. Keep the claim so the next minute does not post again.
-      // A definite refusal (the message did not go out) releases the claim for a retry inside the window.
       if (e instanceof TelegramError && e.uncertain) {
         results[target] = "uncertain";
       } else {
@@ -387,9 +669,9 @@ export async function sendDailyVcPromo(tg, ops, config, now) {
 export async function sendVcTestPromo(tg, ops, config) {
   const vc = await loadVcConfig(ops, config);
   const results = {};
-  for (const target of ["public", "group"]) {
+  for (const target of ["public", "group", "vip"]) {
     const chat = targetChat(config, target);
-    if (!chat) { results[target] = target === "group" ? "GROUP_CHAT_ID is not set" : "No chat is configured"; continue; }
+    if (!chat) { results[target] = missingChat(target); continue; }
     await tg.call("sendMessage", promoMessage(vc, chat));
     results[target] = tg.simulating ? "simulated" : "sent";
   }
@@ -415,7 +697,7 @@ export async function handleVcWebhook({ request, env, ops, config, now, fetchImp
   try { update = JSON.parse(text); } catch { return err("Invalid JSON", 400); }
   const tg = vcClient(env, fetchImpl);
   try {
-    await handleVcUpdate(update, { ops, tg, config, now });
+    await handleVcUpdate(update, { ops, tg, config, now, joinOrigin: new URL(request.url).origin });
     return json({ ok: true });
   } catch (e) {
     console.error("vc webhook", e instanceof Error ? e.message : "error");
@@ -424,12 +706,15 @@ export async function handleVcWebhook({ request, env, ops, config, now, fetchImp
 }
 
 export async function bookingSummary(ops) {
-  const t = await ops.one("SELECT COUNT(*) AS count, SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paid_count, SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END) AS refunded_count, SUM(CASE WHEN status = 'paid' THEN stars ELSE 0 END) AS stars_paid, SUM(CASE WHEN status = 'paid' THEN minutes ELSE 0 END) AS minutes_paid FROM vc_bookings") || {};
+  const paid = "status IN ('paid', 'ended', 'invalidated')";
+  const t = await ops.one(`SELECT COUNT(*) AS count, SUM(CASE WHEN ${paid} THEN 1 ELSE 0 END) AS paid_count, SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END) AS refunded_count, SUM(CASE WHEN ${paid} THEN stars ELSE 0 END) AS stars_paid, SUM(CASE WHEN ${paid} THEN minutes ELSE 0 END) AS minutes_paid FROM vc_bookings`) || {};
   const num = (v) => Number(v) || 0;
   return { count: num(t.count), paid_count: num(t.paid_count), refunded_count: num(t.refunded_count), stars_paid: num(t.stars_paid), minutes_paid: num(t.minutes_paid) };
 }
-export function listBookings(ops) {
-  return ops.all("SELECT * FROM vc_bookings ORDER BY id DESC LIMIT 200");
+export async function listBookings(ops) {
+  const rows = await ops.all("SELECT * FROM vc_bookings ORDER BY id DESC LIMIT 200");
+  // The join URL and the room name stay in the database for the fan DM and the gate. The admin list does not repeat them.
+  return rows.map(({ room, join_token, host_token, link, ...rest }) => rest);
 }
 
 export async function refundBooking(ops, tg, id, actor) {
@@ -443,6 +728,7 @@ export async function refundBooking(ops, tg, id, actor) {
     throw new OpsError(`Telegram refused the refund: ${String(e.message || "error").slice(0, 180)}`);
   }
   await ops.run("UPDATE vc_bookings SET status = 'refunded' WHERE id = ? AND status != 'refunded'", row.id);
+  await ops.run("DELETE FROM vc_slot_claims WHERE charge_id = ?", row.charge_id);
   await ops.audit(actor, "vc_refund", `#${row.id} ${row.minutes} min`);
   return ops.one("SELECT * FROM vc_bookings WHERE id = ?", row.id);
 }

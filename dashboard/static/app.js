@@ -1475,11 +1475,12 @@ async function pageVideoCalls(main) {
     onclick: async () => { if (await act(() => api("/api/videocall", { method: "PUT", body: { ...cfg, online: !cfg.online } }), cfg.online ? "Offline" : "Online now")) route(); } });
   const channel = h("input", { type: "checkbox", checked: !!cfg.promo.channel_enabled });
   const group = h("input", { type: "checkbox", checked: !!cfg.promo.group_enabled });
+  const vip = h("input", { type: "checkbox", checked: !!cfg.promo.vip_enabled });
+  const interval = h("select", {}, ["24", "12", "4"].map((n) => h("option", { value: n, selected: String(cfg.promo.interval_hours || 24) === n }, n === "24" ? "Every 24 hours" : `Every ${n} hours`)));
   const time = h("input", { type: "time", value: cfg.promo.time_ist || "21:00", required: true });
   const text = h("textarea", { maxlength: 1000, required: true, rows: 5 }); text.value = cfg.promo.text || "";
-  const button = h("input", { maxlength: 64, required: true, value: cfg.promo.button_label || "" });
   const username = h("input", { value: cfg.bot_username || "", placeholder: "ShakhiraVideoCallBot", maxlength: 32 });
-  const presets = h("input", { value: (cfg.presets || []).map((p) => `${p.minutes}=${p.stars}`).join(", "), placeholder: "5=10, 10=20, 30=60" });
+  const presets = h("input", { value: (cfg.presets || []).map((p) => `${p.minutes}=${p.stars}`).join(", "), placeholder: "10=10, 40=30, 100=90" });
   const min = h("input", { type: "number", min: 1, max: 1440, value: cfg.min_minutes, required: true });
   const max = h("input", { type: "number", min: 1, max: 1440, value: cfg.max_minutes, required: true });
   const rate = h("input", { type: "number", min: 1, value: cfg.other_stars_per_minute, required: true });
@@ -1488,33 +1489,46 @@ async function pageVideoCalls(main) {
     bot_username: username.value.trim(),
     min_minutes: min.value, max_minutes: max.value, other_stars_per_minute: rate.value,
     presets_text: presets.value,
-    promo: { channel_enabled: channel.checked, group_enabled: group.checked, time_ist: time.value, text: text.value, button_label: button.value },
+    promo: {
+      channel_enabled: channel.checked, group_enabled: group.checked, vip_enabled: vip.checked,
+      interval_hours: Number(interval.value), time_ist: time.value, text: text.value,
+      button_label: cfg.promo.button_label || "Video Call",
+    },
   });
+  const slotLabel = (sec) => {
+    if (!sec) return "—";
+    const d = new Date((Number(sec) + 19800) * 1000);
+    const hr = d.getUTCHours(), min = d.getUTCMinutes();
+    const h12 = hr % 12 || 12;
+    return `${h12}${min ? ":" + String(min).padStart(2, "0") : ""}${hr < 12 ? "am" : "pm"} IST`;
+  };
   put(main,
-    head("Video calls", "Paid 1-on-1 calls on @ShakhiraVideoCallBot. The main bot only posts the daily promo."),
+    head("Video calls", "Paid 1-on-1 calls on @ShakhiraVideoCallBot. The call link is sent only in that bot's private chat."),
     h("section", { class: "card" }, h("h2", {}, "Online"),
-      h("div", { class: "toggle-row" }, h("div", {}, h("div", {}, cfg.online ? "Online now" : "Offline"), h("div", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open.")), online),
+      h("div", { class: "toggle-row" }, h("div", {}, h("div", {}, cfg.online ? "Online now" : "Offline"), h("div", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open. This switch starts off.")), online),
       h("div", { class: "row" },
         chip(cfg.vc_bot_configured ? "posted" : "pending", cfg.vc_bot_configured ? "VC bot token set" : "VC_BOT_TOKEN not set"),
         chip(cfg.webhook_secret_configured ? "posted" : "pending", cfg.webhook_secret_configured ? "Webhook secret set" : "VC_WEBHOOK_SECRET not set"),
         chip(cfg.admin_chat_configured ? "posted" : "pending", cfg.admin_chat_configured ? "Admin chat set" : "ADMIN_CHAT_ID not set"),
-        chip(cfg.group_configured ? "posted" : "pending", cfg.group_configured ? "Group chat set" : "GROUP_CHAT_ID not set")),
+        chip(cfg.group_configured ? "posted" : "pending", cfg.group_configured ? "Group chat set" : "GROUP_CHAT_ID not set"),
+        chip(cfg.vip_configured ? "posted" : "pending", cfg.vip_configured ? "VIP channel set" : "VIP_CHANNEL_ID not set")),
       h("p", { class: "small muted" }, "Register the video-call bot's webhook after both secrets are set. This does not change the main bot."),
       h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/videocall/register-webhook", { method: "POST", body: {} }), "Webhook registered")) route(); } }, "Register video-call webhook")),
     h("form", { class: "card", onsubmit: async (e) => { e.preventDefault(); if (await act(() => api("/api/videocall", { method: "PUT", body: saveBody() }), "Saved")) route(); } },
-      h("h2", {}, "Daily promo"),
-      h("p", { class: "small muted" }, "The main bot posts this once a day, with a button to the video-call bot. Both switches start off."),
+      h("h2", {}, "Promo post"),
+      h("p", { class: "small muted" }, "The main bot can post this to the public channel, the VIP channel, and the free group. Each switch starts off, so nothing is posted until you turn one on. Stars are not charged in the post: each price button opens a private chat with the video-call bot, which sends the invoice there."),
       h("label", { class: "inline field" }, channel, " Post to the public channel"),
+      h("label", { class: "inline field" }, vip, " Post to the VIP channel"),
       h("label", { class: "inline field" }, group, " Post to the free group"),
-      field("Time (India)", time, "One post a day at this time."),
+      field("How often", interval, "Starts at every 24 hours. 12 and 4 repeat the same post from the time below."),
+      field("First time (India)", time, "The first post of the day. Later posts, if you chose 12 or 4 hours, follow this time."),
       field("Text", text),
-      field("Button label", button),
-      field("Video-call bot username", username, "Leave blank to use VC_BOT_USERNAME, or ShakhiraVideoCallBot."),
+      field("Video-call bot username", username, "Leave blank to use VC_BOT_USERNAME, or ShakhiraVideoCallBot. Buttons open this bot, not a personal profile."),
       h("div", { class: "row" }, h("button", { type: "submit" }, "Save promo"),
         h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/videocall/test-post", { method: "POST", body: {} }), "Test post sent")) route(); } }, "Send test post now"))),
     h("form", { class: "card", onsubmit: async (e) => { e.preventDefault(); if (await act(() => api("/api/videocall", { method: "PUT", body: saveBody() }), "Saved")) route(); } },
       h("h2", {}, "Prices (Telegram Stars)"),
-      field("Presets (minutes=stars)", presets, "Example: 5=10, 10=20, 30=60. A typed number that matches a preset uses that price."),
+      field("Presets (minutes=stars)", presets, "Example: 10=10, 40=30, 100=90. The promo post gets one button per preset. A typed number that matches a preset uses that price."),
       h("div", { class: "grid two" }, field("Shortest Other call (minutes)", min), field("Longest Other call (minutes)", max)),
       field("Other: Stars per minute", rate, "Used when the number is not one of the presets."),
       h("button", { type: "submit" }, "Save prices")),
@@ -1525,12 +1539,15 @@ async function pageVideoCalls(main) {
         { label: "Fan", render: (r) => `${r.first_name || "Fan"} ${r.username ? "@" + r.username : ""}`.trim() },
         { label: "Minutes", key: "minutes" },
         { label: "Stars", key: "stars" },
+        { label: "Slot", render: (r) => slotLabel(r.slot_start) },
+        { label: "Lock end", render: (r) => slotLabel(r.lock_end) },
         { label: "Status", render: (r) => chip(r.status, r.status) },
-        { label: "Link", render: (r) => r.link ? h("a", { href: r.link, target: "_blank", rel: "noreferrer" }, r.link) : "—" },
-        { label: "", render: (r) => r.status === "refunded" ? null : h("button", { type: "button", class: "link danger", onclick: async () => {
-          if (!confirm("Refund this Stars payment?")) return;
-          if (await act(() => api(`/api/videocall/bookings/${r.id}/refund`, { method: "POST", body: {} }), "Refunded")) route();
-        } }, "Refund") },
+        { label: "", render: (r) => h("div", { class: "row" },
+          r.status === "paid" && r.slot_start ? h("a", { href: `/api/videocall/bookings/${r.id}/host`, target: "_blank", rel: "noreferrer" }, "Join") : null,
+          r.status === "refunded" ? null : h("button", { type: "button", class: "link danger", onclick: async () => {
+            if (!confirm("Refund this Stars payment?")) return;
+            if (await act(() => api(`/api/videocall/bookings/${r.id}/refund`, { method: "POST", body: {} }), "Refunded")) route();
+          } }, "Refund")) },
       ], book.bookings || [], { empty: "No video-call bookings yet" })));
 }
 

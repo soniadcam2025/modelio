@@ -32,7 +32,7 @@ live bot D1 shakhira-vip ──(after approval L4: read-only member sync)──�
 - Failed sign-ins are rate-limited: 5 per address and 20 overall per 15 minutes.
 
 ### Migrations
-Apply in order. `0007_video_calls.sql` adds `vc_bookings` and `vc_sessions` for paid video calls. Prices and switches stay in `settings` (no KV). Apply `0007` on both shakhira-staging and shakhira-prod before using the video-call bot. `restore-backup.mjs` resets the `vc_bookings` id sequence after a restore so the next payment does not collide with a restored id.
+Apply in order. `0007_video_calls.sql` adds `vc_bookings` and `vc_sessions` for paid video calls (applied on production on 2 Dec 2026). `0008_vc_slots.sql` adds the slot columns, `host_token`, and `vc_slot_claims` (one row per reserved 30-minute tick). It has **not** been applied to staging or production; apply it in the SQL editor before deploying the worker that reads those columns. Prices and switches stay in `settings` (no KV). A missing `vc:config` row stays Offline with every promo switch off. `restore-backup.mjs` resets the `vc_bookings` id sequence after a restore so the next payment does not collide with a restored id.
 
 ## Settings (names only; values live in Vercel, Cloudflare and Supabase, never in git)
 
