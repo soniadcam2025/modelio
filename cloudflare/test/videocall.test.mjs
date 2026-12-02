@@ -40,7 +40,7 @@ const privateMsg = (text, from = { id: 5, first_name: "Asha", username: "asha" }
 
 const PROMO_TEXT = "“Talk to Me💋”\nChoose VC from below 👇\n10⭐️/10minutes😊\n30⭐️/40minutes☺️\n90⭐️/100minutes🥳";
 const EIGHT_PM = Date.UTC(2026, 11, 2, 14, 30, 0) / 1000; // 8:00pm IST
-const fanCopy = (slot) => `Hey buddy 👋🏻\nYour Private Call 📞 booked successfully\nHere is your slots 🎰\nStart call me 🤙 at 🕗 ${slot} IST\nNote: you have to call me after the given time to get me available then, remember dear 30minutes has the grace period. After this I will be busy and the call will invalidate😇`;
+const fanCopy = (slot) => `Hey 👋🏻\nYour private call is booked 📞\n\nPlease start the call from 🕗 ${slot} IST.\n\nYou have 30 minutes of grace from that start time. After those 30 minutes, the call is invalidated.`;
 const payMsg = (amount, minutes, charge, from = { id: 5, first_name: "Asha", username: "asha" }) => ({
   message: { chat: { id: from.id, type: "private" }, from, successful_payment: { currency: "XTR", total_amount: amount, invoice_payload: `m:${minutes}`, telegram_payment_charge_id: charge } },
 });
@@ -177,6 +177,11 @@ test("preset, Other and payment: invoice is XTR with an empty provider token, th
   const admin = tg.calls.find((c) => c.m === "sendMessage" && String(c.p.chat_id) === "999");
   assert.equal(fan.length, 1);
   assert.equal(fan[0].p.text, fanCopy("8pm"));
+  assert.equal(/buddy|dear|call me/i.test(fan[0].p.text), false);
+  assert.match(fan[0].p.text, /booked/);
+  assert.match(fan[0].p.text, /8pm IST/);
+  assert.match(fan[0].p.text, /30 minutes of grace/);
+  assert.match(fan[0].p.text, /invalidated/);
   const callBtn = fan[0].p.reply_markup.inline_keyboard[0][0];
   assert.equal(callBtn.text, "CLICK TO CALL");
   assert.equal(callBtn.url, `${ORIGIN}/vc/join/${rows[0].join_token}`);
@@ -604,6 +609,16 @@ test("join is refused before the slot, after the grace, and after the paid minut
   const body = await page.text();
   assert.match(body, /come back|not open/i);
   assert.equal(/t\.me|meet\.jit\.si|tg:\/\//i.test(body), false);
+  assert.equal(page.headers.get("content-type"), "text/html; charset=utf-8");
+  assert.match(body, /data-theme="dark"/);
+  assert.match(body, /name="viewport"/);
+  assert.match(body, /\/static\/styles\.css/);
+  assert.match(body, /Shakhira/);
+  assert.match(body, /Private video call/);
+  assert.match(body, /Please come back at .+ IST\. Joining is not open before your slot\./);
+  assert.equal(body.includes(httpRow.join_token), false);
+  assert.equal(body.includes(httpRow.room), false);
+  assert.equal(body.includes(httpRow.host_token), false);
   const missing = await worker.fetch(new Request(`${ORIGIN}/vc/join/${"f".repeat(32)}`), e);
   assert.equal(missing.status, 404);
 });
@@ -646,10 +661,25 @@ test("the admin host link is a separate token, and the fan link stays in the bot
   await ops.run("UPDATE vc_bookings SET slot_start = ?, lock_end = ? WHERE id = ?", 4102444800, 4102444800 + 1800, row.id);
   const viaHost = await worker.fetch(new Request(`${ORIGIN}/vc/host/${row.host_token}`), e);
   assert.equal(viaHost.status, 403);
-  assert.equal(/meet\.jit\.si/.test(await viaHost.text()), false);
+  const hostHtml = await viaHost.text();
+  assert.equal(/meet\.jit\.si/.test(hostHtml), false);
+  assert.match(hostHtml, /data-theme="dark"/);
+  assert.match(hostHtml, /name="viewport"/);
+  assert.match(hostHtml, /Shakhira/);
+  assert.match(hostHtml, /class="muted small join-kicker">Host</);
+  assert.match(hostHtml, /Please come back at .+ IST\. The room is not open before the slot\./);
+  assert.equal(hostHtml.includes(row.host_token), false);
+  assert.equal(hostHtml.includes(row.join_token), false);
+  assert.equal(hostHtml.includes(row.room), false);
+  assert.equal(listed.bookings[0].started_at ?? null, null);
+  assert.equal("started_at" in listed.bookings[0], true);
   const viaDash = await call(e, s, `/api/videocall/bookings/${row.id}/host`);
   assert.equal(viaDash.status, 403);
-  assert.equal(/meet\.jit\.si|vc\/host\/|vc\/join\//.test(await viaDash.text()), false);
+  const dashHtml = await viaDash.text();
+  assert.equal(/meet\.jit\.si|vc\/host\/|vc\/join\//.test(dashHtml), false);
+  assert.match(dashHtml, /class="muted small join-kicker">Host</);
+  assert.equal(dashHtml.includes(row.host_token), false);
+  assert.equal(dashHtml.includes(row.room), false);
 });
 
 test("automated photos, videos and albums are spoilers on every destination; the switch and test posts follow it", async () => {
@@ -1077,6 +1107,27 @@ test("dashboard saves keep runtime fields, unknown fields, presets and a saved 4
   assert.match(app, /this field no longer sets them/);
   assert.match(app, /online_action: "set"/);
   assert.equal(app.includes("online: !!cfg.online"), false);
+  assert.match(app, /starts a 3-hour auto-off/);
+  assert.match(app, /not from First time/);
+  assert.match(app, /within 30 minutes of turning Online on/);
+  assert.match(app, /folder named exactly auto VC/);
+  assert.match(app, /sent as spoilers/);
+  assert.match(app, /same image is not repeated when more than one photo is available/);
+  assert.match(app, /If that folder has no photo, a video in auto VC is used as a spoiler/);
+  assert.match(app, /public, public\/photos, or public\/auto-post/);
+  assert.match(app, /never VIP, paid, drafts, archive, or group/);
+  assert.match(app, /Each of those Online-schedule invites is deleted after 15 minutes/);
+  assert.match(app, /Only every 1 hour, every 4 hours, every 12 hours, or every 24 hours/);
+  assert.match(app, /Send test post now still sends a text message to the public channel, the free group, and the VIP channel, even if those ticks are off\. It is not deleted after 15 minutes\./);
+  assert.match(app, /\/api\/videocall\/test-post/);
+  assert.match(app, /button_label: cfg\.promo\.button_label \|\| "📞 Video Call with me"/);
+  assert.equal(app.includes('button_label: cfg.promo.button_label || "Video Call"'), false);
+  assert.match(app, /A stored button label is not used on the post/);
+  assert.match(app, /This call has already started\./);
+  assert.match(app, /This call has not started\./);
+  assert.match(app, /Refund this Stars payment\?/);
+  assert.match(app, /started_at != null && r\.started_at !== ""/);
+  assert.match(app, /\/api\/videocall\/bookings\/\$\{r\.id\}\/refund/);
 });
 
 test("the Online switch from off to on sends the instant promo through the dashboard route", async () => {

@@ -438,7 +438,7 @@ async function showMenu(tg, chatId, cfg) {
 }
 
 export function fanBookingText(slotLabel) {
-  return `Hey buddy 👋🏻\nYour Private Call 📞 booked successfully\nHere is your slots 🎰\nStart call me 🤙 at 🕗 ${slotLabel} IST\nNote: you have to call me after the given time to get me available then, remember dear 30minutes has the grace period. After this I will be busy and the call will invalidate😇`;
+  return `Hey 👋🏻\nYour private call is booked 📞\n\nPlease start the call from 🕗 ${slotLabel} IST.\n\nYou have 30 minutes of grace from that start time. After those 30 minutes, the call is invalidated.`;
 }
 function adminText(row) {
   const name = row.first_name || "Fan";
@@ -672,9 +672,28 @@ export async function handleVcUpdate(update, ctx) {
   return { kind: "hint" };
 }
 
-function joinPage(message, status) {
-  const safe = String(message).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-  return new Response(`<!doctype html><meta name="robots" content="noindex"><title>Video call</title><p>${safe}</p>`, {
+function joinPage(message, status, role = "fan") {
+  const safe = String(message).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const kicker = role === "host" ? "Host" : "Private video call";
+  const title = role === "host" ? "Shakhira host" : "Shakhira";
+  const html = `<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${title}</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="join-body">
+<main class="card join-card">
+<p class="brand"><span aria-hidden="true">💎</span> Shakhira</p>
+<p class="muted small join-kicker">${kicker}</p>
+<p class="join-msg">${safe}</p>
+</main>
+</body>
+</html>`;
+  return new Response(html, {
     status,
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" },
   });
@@ -712,8 +731,8 @@ export async function handleVcJoin(ops, token, now) {
   return roomRedirect(row.room);
 }
 
-function roomRedirect(room) {
-  if (!/^[a-z0-9]{16,64}$/.test(String(room || ""))) return joinPage("This call link is not valid.", 404);
+function roomRedirect(room, role = "fan") {
+  if (!/^[a-z0-9]{16,64}$/.test(String(room || ""))) return joinPage("This call link is not valid.", 404, role);
   return new Response(null, {
     status: 302,
     headers: { location: jitsiLink(room), "referrer-policy": "no-referrer", "cache-control": "no-store" },
@@ -724,27 +743,27 @@ function roomRedirect(room) {
 // Before the fan starts, the room is open from the slot through the 30-minute grace.
 // After the fan starts, it stays open until the paid minutes end.
 async function admitHost(ops, row, now) {
-  if (!row || row.status === "needs_review" || row.slot_start == null || row.slot_start === "") return joinPage("This call link is not valid.", 404);
-  if (row.status === "refunded") return joinPage("This booking was refunded.", 403);
-  if (row.status === "invalidated") return joinPage(INVALIDATED_TEXT, 403);
-  if (row.status === "ended") return joinPage("This call has ended.", 403);
+  if (!row || row.status === "needs_review" || row.slot_start == null || row.slot_start === "") return joinPage("This call link is not valid.", 404, "host");
+  if (row.status === "refunded") return joinPage("This booking was refunded.", 403, "host");
+  if (row.status === "invalidated") return joinPage(INVALIDATED_TEXT, 403, "host");
+  if (row.status === "ended") return joinPage("This call has ended.", 403, "host");
   const slot = Number(row.slot_start);
-  if (now < slot) return joinPage(`Please come back at ${formatSlotIst(slot)} IST. The room is not open before the slot.`, 403);
+  if (now < slot) return joinPage(`Please come back at ${formatSlotIst(slot)} IST. The room is not open before the slot.`, 403, "host");
   const started = startedAtOf(row);
   if (started == null && now > slot + GRACE_SECONDS) {
     await ops.run("UPDATE vc_bookings SET status = 'invalidated' WHERE id = ? AND started_at IS NULL AND status = 'paid'", row.id);
     await ops.run("DELETE FROM vc_slot_claims WHERE charge_id = ?", row.charge_id);
-    return joinPage(INVALIDATED_TEXT, 403);
+    return joinPage(INVALIDATED_TEXT, 403, "host");
   }
   if (started != null && now >= started + Number(row.minutes) * 60) {
     await ops.run("UPDATE vc_bookings SET status = 'ended' WHERE id = ? AND status = 'paid'", row.id);
-    return joinPage("This call has ended.", 403);
+    return joinPage("This call has ended.", 403, "host");
   }
-  return roomRedirect(row.room);
+  return roomRedirect(row.room, "host");
 }
 
 export async function handleVcHostJoin(ops, token, now) {
-  if (!/^[a-z0-9]{32}$/.test(String(token || ""))) return joinPage("This call link is not valid.", 404);
+  if (!/^[a-z0-9]{32}$/.test(String(token || ""))) return joinPage("This call link is not valid.", 404, "host");
   await releaseExpired(ops, now);
   const row = await ops.one("SELECT * FROM vc_bookings WHERE host_token = ?", token);
   return admitHost(ops, row, now);

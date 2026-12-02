@@ -459,3 +459,16 @@ body.composing .drawer-bg { z-index: 45; }
 .folder-card .folder-tree { align-content: start; }
 .media-page { height: calc(100vh - 92px); }
 @media (max-width: 860px) { .media-page { height: auto; } }
+
+/* Video-call fan and host gate. Uses the dark dashboard theme and stays readable on a phone. */
+.join-body {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+}
+.join-card { width: min(440px, 100%); padding: 28px 22px 26px; }
+.join-card .brand { padding: 0 0 4px; margin: 0; }
+.join-kicker { margin: 0; }
+.join-msg { margin: 18px 0 0; font-size: 17px; line-height: 1.5; }
