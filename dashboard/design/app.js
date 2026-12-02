@@ -180,7 +180,8 @@ function drawer(title, body) {
   closeDrawer();
   const bg = h("div", { class: "drawer-bg", onclick: closeDrawer });
   const panel = h("aside", { class: "drawer", role: "dialog", "aria-label": title },
-    h("div", { class: "drawer-head" }, h("h2", {}, title), h("button", { onclick: closeDrawer, "aria-label": "Close" }, "✕")), body);
+    h("div", { class: "drawer-head" }, h("h2", {}, title), h("button", { onclick: closeDrawer, "aria-label": "Close" }, "✕")),
+    h("div", { class: "drawer-b" }, body));
   document.body.append(bg, panel);
   document.addEventListener("keydown", escClose);
 }
@@ -515,7 +516,10 @@ async function pageOverview(main) {
   const offCount = Object.values(o.features || {}).filter((f) => !f.enabled).length;
   const days = Number(new URLSearchParams(location.hash.split("?")[1] || "").get("days"));
   const span = [7, 14, 30].includes(days) ? days : 30;
-  const series = (o.revenue_by_day || []).slice(-span);
+  // revenue_by_day lists only days that had a payment, so the last N rows can reach back the full 30 days.
+  const end = Number(o.now) || Math.floor(Date.now() / 1000);
+  const cutoff = new Date((end - span * 86400) * 1000).toISOString().slice(0, 10);
+  const series = (o.revenue_by_day || []).filter((r) => r.day >= cutoff);
   const today = new Date().toISOString().slice(0, 10);
   const points = series.map((r) => ({ label: r.day, short: r.day.slice(5), value: r.stars, today: r.day === today }));
   const starTotal = series.reduce((n, r) => n + (r.stars || 0), 0);

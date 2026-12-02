@@ -109,6 +109,12 @@ test("tg.lovcamx.online serves the Claude design shell, same-origin assets, and 
   assert.equal((await get(DESIGN, "/static/styles.css")).status, 404);
 });
 
+test("overview ranges use UTC dates, and drawers scroll their body", () => {
+  assert.match(designJs, /r\.day >= cutoff/);
+  assert.equal(designJs.includes(".slice(-span)"), false);
+  assert.match(designJs, /class: "drawer-b"/);
+});
+
 test("the design frontend keeps the live video-call copy and does not embed secrets", () => {
   for (const phrase of [
     '["24", "12", "4", "1"]',
