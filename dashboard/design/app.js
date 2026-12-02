@@ -12,7 +12,7 @@ const IST_OFFSET_MS = 330 * 60 * 1000;
 function styleControl(tag, attrs) {
   if (tag !== "button") return attrs;
   const cls = String(attrs.class || "");
-  if (cls.includes("nav-") || cls.includes("circle") || cls.includes("chip-btn") || cls.includes("seg-btn") || /(^|\s)(btn|link|switch|scrim|menu-btn|caret|sw)(\s|$)/.test(cls)) return attrs;
+  if (cls.includes("nav-") || cls.includes("circle") || cls.includes("chip-btn") || cls.includes("seg-btn") || cls.includes("type-chip") || cls.includes("folder-chip") || /(^|\s)(btn|link|switch|scrim|menu-btn|caret|sw)(\s|$)/.test(cls)) return attrs;
   const extra = cls.split(/\s+/).filter((c) => c && c !== "primary" && c !== "danger" && c !== "small").join(" ");
   const kind = /(^|\s)primary(\s|$)/.test(cls) ? "btn btn-gold" : /(^|\s)danger(\s|$)/.test(cls) ? "btn btn-danger" : "btn";
   return { ...attrs, class: (kind + (extra ? " " + extra : "")).trim() };
@@ -385,6 +385,9 @@ const ICONS = {
   down: "M6 9l6 6 6-6",
   eye: "M2 12c2-4 5.5-7 10-7s8 3 10 7c-2 4-5.5 7-10 7S4 16 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z",
   alert: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 8v5M12 16h.01",
+  search: "M11 19a8 8 0 1 1 0-16a8 8 0 0 1 0 16zM21 21l-4.3-4.3",
+  upload: "M12 16V4M8 8l4-4 4 4M4 20h16",
+  folder: "M3 7h5l2 2h11v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
 };
 function icon(name) {
   const svg = s("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
@@ -586,7 +589,7 @@ function renderShell(active) {
         h("header", { class: "phone-top" },
           h("div", { class: "titlebar" },
             h("h1", { class: "large" }, title),
-            active === "overview" ? themeButton() : null)),
+            h("div", { class: "title-actions" }, active === "overview" ? themeButton() : null))),
         main),
       phoneTabbar(active)));
   } else {
@@ -1651,6 +1654,7 @@ const newUploadId = () => `${Date.now().toString(36)}-${(++uploadSeq).toString(3
 
 async function pageMedia(main) {
   cancelThumbs();
+  const phone = isPhone();
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
   const folder = params.get("folder") || "public/photos", q = params.get("q") || "", kind = params.get("kind") || "", days = params.get("days") || "";
   const searching = !!(q || kind || days);
@@ -1659,13 +1663,15 @@ async function pageMedia(main) {
     for (const [k, v] of [...p]) if (!v) p.delete(k); location.hash = "#media?" + p; };
   let page = 1, size = pageSize(), total = 0, pages = 1, current = [];
 
-  const storageBox = h("div", { class: "card storage-card" }, h("div", { class: "skeleton line" }));
+  const storageBox = h("div", { class: phone ? "storage-line" : "card storage-card" }, phone ? "Loading…" : h("div", { class: "skeleton line" }));
   const treeBox = h("nav", { class: "folder-tree", "aria-label": "Folders" }, [1, 2, 3, 4, 5, 6].map(() => h("div", { class: "skeleton line" })));
+  const folderChips = h("div", { class: "folder-chips", role: "list", "aria-label": "Folders" });
   const skeletons = (n) => Array.from({ length: Math.min(n, 12) }, () => h("div", { class: "media-tile skeleton-tile" }));
   const gridBox = h("div", { class: "media-grid " + viewMode() }, skeletons(size));
   const scroller = h("div", { class: "media-scroll" }, gridBox);
   const rangeBox = h("span", { class: "muted small" }, "Loading…");
   const pager = h("div", { class: "pager" });
+  const nextBtn = h("button", { type: "button", class: "link range-next", "aria-label": "Next page", disabled: true, onclick: () => { if (page < pages) loadPage(page + 1); } }, "›");
 
   // ---- selection: current page vs all matching files ----
   const selected = new Set();
@@ -1752,6 +1758,7 @@ async function pageMedia(main) {
     h("label", { class: "btn primary" }, "Upload", input),
     h("span", { class: "small" }, "or drop files — into ", h("strong", { class: "mono" }, folder)),
     h("span", { class: "small muted" }, "photos ≤ 10 MB · videos ≤ 50 MB"));
+  if (phone) drop.hidden = true;
 
   // ---- actions ----
   const removeKeys = async (keys) => {
@@ -1787,7 +1794,7 @@ async function pageMedia(main) {
     const paid = m.key.startsWith("paid-media/");
     return h("div", { class: "media-tile" },
       h("label", { class: "tile-check" }, cb),
-      h("button", { type: "button", class: "thumb", "aria-label": `Preview ${m.name}`, onclick: () => lightbox(m) }, thumbEl(m), m.kind === "video" ? h("span", { class: "badge" }, "▶") : null),
+      h("button", { type: "button", class: "thumb", "aria-label": `Preview ${m.name}`, onclick: () => lightbox(m) }, thumbEl(m), m.kind === "video" ? h("span", { class: "badge" }, "▶") : null, phone ? h("span", { class: "kind-badge" }, KIND_NAME[m.kind] || "") : null),
       h("div", { class: "meta" },
         h("span", { class: "clip", title: m.original_name || m.name }, m.name),
         h("span", { class: "muted small" }, `${KIND_NAME[m.kind] || m.type} · ${mb(m.size)} · ${m.uploaded ? fmtDay.format(new Date(m.uploaded * 1000)) : ""}`),
@@ -1832,8 +1839,19 @@ async function pageMedia(main) {
     });
     put(pager, h("button", { type: "button", disabled: page <= 1, onclick: () => loadPage(page - 1) }, "‹ Previous"), ...items,
       h("button", { type: "button", disabled: page >= pages, onclick: () => loadPage(page + 1) }, "Next ›"), sizeSel);
+    nextBtn.disabled = page >= pages;
   }
-  const refreshStatus = () => api("/api/media/status").then((s) => put(storageBox, storageBar(s))).catch((e) => put(storageBox, h("p", { class: "bad-text" }, e.message)));
+  const paintStorageLine = (s) => {
+    if (!s?.connected) {
+      storageBox.className = "storage-line warn";
+      storageBox.textContent = "Media storage (Cloudflare R2) is not connected to this deployment.";
+      return;
+    }
+    const u = s.usage || {};
+    storageBox.className = "storage-line" + (u.warning ? " warn" : "");
+    storageBox.textContent = `${num(u.files)} files · ${mb(u.bytes)} of 10 GB free tier (${u.percent}%)${u.warning ? " · " + u.warning : ""}`;
+  };
+  const refreshStatus = () => api("/api/media/status").then((s) => { if (phone) paintStorageLine(s); else put(storageBox, storageBar(s)); }).catch((e) => { if (phone) { storageBox.className = "storage-line warn"; storageBox.textContent = e.message; } else put(storageBox, h("p", { class: "bad-text" }, e.message)); });
   const refreshAll = () => { loadPage(page, { keepScroll: true }); refreshStatus(); refreshTree(); };
   const afterUploads = () => { loadPage(searching ? page : 1, { keepScroll: page !== 1 }); refreshStatus(); refreshTree(); };
 
@@ -1852,14 +1870,52 @@ async function pageMedia(main) {
         h("a", { href: `#media?folder=${encodeURIComponent(f.path)}`, title: f.path }, h("span", {}, f.path.split("/").pop()), totalHere ? h("span", { class: "count-muted" }, num(totalHere)) : null)), sub);
     };
     put(treeBox, folders.filter((f) => !f.path.includes("/")).map(node));
+    if (phone) {
+      const pin = ["public", "public/photos", "group", "vip", "paid", "paid-media"];
+      const rank = (p) => { const i = pin.indexOf(p); return i < 0 ? pin.length + 1 : i; };
+      const ordered = [...folders].sort((a, b) => rank(a.path) - rank(b.path) || a.path.localeCompare(b.path));
+      const glyph = (p) => (p === "vip" || p.startsWith("vip/")) ? "security" : (p === "paid" || p.startsWith("paid")) ? "paid" : "folder";
+      put(folderChips, ordered.map((f) => h("a", { href: `#media?folder=${encodeURIComponent(f.path)}`, class: "folder-chip" + (f.path === folder && !searching ? " on" : ""), title: f.path }, icon(glyph(f.path)), h("span", {}, f.path))));
+    }
     put(folderTools, h("button", { onclick: () => { const n = prompt(`New folder inside ${folder}/ (or a full path like campaigns/december):`); if (n) act(() => api("/api/media/folders", { method: "POST", body: { path: n.includes("/") ? n : `${folder}/${n}` } }), "Folder created").then((r) => r && go({ folder: r.path })); } }, "New folder"),
       folders.find((f) => f.path === folder && !f.protected) ? [
         h("button", { onclick: () => { const n = prompt("New folder path:", folder); if (n && n !== folder) act(() => api("/api/media/folders/rename", { method: "POST", body: { from: folder, to: n } }), "Folder renamed").then((r) => r && go({ folder: r.path })); } }, "Rename folder"),
         h("button", { class: "danger", onclick: () => { if (confirm(`Delete the empty folder ${folder}? Folders with files can't be deleted.`)) act(() => api("/api/media/folders/delete", { method: "POST", body: { path: folder } }), "Folder deleted").then((r) => r && go({ folder: "public/photos" })); } }, "Delete folder")] : null);
   };
-  const refreshTree = () => api("/api/media/folders").then(drawTree).catch((e) => put(treeBox, h("p", { class: "small bad-text" }, e.message)));
+  const refreshTree = () => api("/api/media/folders").then(drawTree).catch((e) => { put(treeBox, h("p", { class: "small bad-text" }, e.message)); if (phone) put(folderChips, h("p", { class: "small bad-text" }, e.message)); });
 
-  put(main,
+  let uploadsOpen = false;
+  const typeBtn = (value, label) => h("button", { type: "button", class: "type-chip" + (kind === value ? " on" : ""), "aria-pressed": String(kind === value), onclick: () => go({ kind: kind === value ? "" : value }) }, label);
+  const uploadsChip = h("button", { type: "button", class: "type-chip", "aria-pressed": "false", onclick: () => {
+    uploadsOpen = !uploadsOpen;
+    uploadsChip.classList.toggle("on", uploadsOpen);
+    uploadsChip.setAttribute("aria-pressed", String(uploadsOpen));
+    drop.hidden = !uploadsOpen;
+  } }, "Uploads");
+  if (phone) {
+    document.querySelector(".title-actions")?.replaceChildren(h("button", { type: "button", class: "circle", "aria-label": "Upload", onclick: () => {
+      uploadsOpen = true; uploadsChip.classList.add("on"); uploadsChip.setAttribute("aria-pressed", "true"); drop.hidden = false; input.click();
+    } }, icon("upload")));
+    put(main,
+      h("div", { class: "media-page media-phone" },
+        h("p", { class: "sub" }, "Private storage (Cloudflare R2): only signed-in admins can see these files."),
+        storageBox,
+        h("form", { class: "search-row", onsubmit: (e) => { e.preventDefault(); go({ q: search.value.trim() }); } },
+          h("span", { class: "search-ico", "aria-hidden": "true" }, icon("search")),
+          search,
+          searching ? h("button", { type: "button", class: "link", onclick: () => (location.hash = `#media?folder=${encodeURIComponent(folder)}`) }, "Clear") : null),
+        h("div", { class: "type-chips", role: "tablist", "aria-label": "Type" }, typeBtn("image", "Photos"), typeBtn("video", "Videos"), typeBtn("gif", "GIFs"), uploadsChip),
+        folderChips,
+        drop, panel,
+        h("section", { class: "card media-stage" },
+          scroller,
+          h("div", { class: "stage-foot" },
+            h("div", { class: "range-line" }, rangeBox, nextBtn),
+            h("div", { class: "media-tools" }, viewBtn, folderTools, h("label", { class: "inline" }, pageCheck, "Select current page"), selectAllBtn, clearSel, selCount),
+            h("div", { class: "date-slot" }, daySel),
+            bulk),
+          pager)));
+  } else put(main,
     h("div", { class: "media-page" },
       h("div", { class: "media-top" }, h("div", {}, h("h1", { class: "sr", "aria-hidden": "true" }, "Media library"), h("p", { class: "muted small" }, "Private storage (Cloudflare R2): only signed-in admins can see these files.")), storageBox),
       h("div", { class: "media-layout" },
