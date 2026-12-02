@@ -7,7 +7,7 @@ import { Ops } from "../src/ops.js";
 import { sendItem, sendQueuedItem } from "../src/scheduler.js";
 import { SendOnlyTelegram, TelegramError, VideoCallTelegram } from "../src/telegram.js";
 import {
-  DEFAULT_PROMO_TEXT, OFFLINE_TEXT, handleVcJoin, handleVcUpdate, istToUtcHHMM, jitsiLink, normalizeVcConfig,
+  DEFAULT_PROMO_TEXT, OFFLINE_TEXT, handleVcHostJoin, handleVcJoin, handleVcUpdate, istToUtcHHMM, jitsiLink, normalizeVcConfig,
   parseOtherMinutes, preCheckoutDecision, priceForMinutes, promoUtcTimes, saveVcConfig, sendDailyVcPromo, validateVcConfig,
 } from "../src/videocall.js";
 import { makeD1 } from "./d1shim.mjs";
@@ -462,6 +462,22 @@ test("slot lock is max(30, paid minutes) and a later payment takes the next free
   assert.equal(Number(raced[0].slot_start), EIGHT_PM);
   assert.equal(Number(raced[1].slot_start), EIGHT_PM + 30 * 60);
   assert.equal(Number(raced[0].lock_end), Number(raced[1].slot_start));
+
+  const crossOps = new Ops(makeD1(), () => EIGHT_PM);
+  await Promise.all([
+    handleVcUpdate(payMsg(90, 100, "cross0", { id: 51, first_name: "A", username: "a" }), {
+      ops: crossOps, tg: fakeTg(), config: { requirePreview: false, adminChatId: "999" }, now: EIGHT_PM,
+      vc: validateVcConfig({ online: true }), joinOrigin: ORIGIN,
+    }),
+    handleVcUpdate(payMsg(90, 100, "cross1", { id: 52, first_name: "B", username: "b" }), {
+      ops: crossOps, tg: fakeTg(), config: { requirePreview: false, adminChatId: "999" }, now: EIGHT_PM + 1,
+      vc: validateVcConfig({ online: true }), joinOrigin: ORIGIN,
+    }),
+  ]);
+  const crossed = await crossOps.all("SELECT slot_start, lock_end FROM vc_bookings ORDER BY slot_start");
+  assert.equal(crossed.length, 2);
+  const [firstLock, secondLock] = crossed.map((r) => ({ slot_start: Number(r.slot_start), lock_end: Number(r.lock_end) }));
+  assert.equal(firstLock.slot_start < secondLock.lock_end && secondLock.slot_start < firstLock.lock_end, false, "locks that start a second apart must not overlap");
 });
 
 test("join is refused before the slot, after the grace, and after the paid minutes", async () => {
@@ -538,6 +554,37 @@ test("join is refused before the slot, after the grace, and after the paid minut
   assert.equal(/t\.me|meet\.jit\.si|tg:\/\//i.test(body), false);
   const missing = await worker.fetch(new Request(`${ORIGIN}/vc/join/${"f".repeat(32)}`), e);
   assert.equal(missing.status, 404);
+});
+
+test("a signed-in host can enter the booked room, and the fan link stays out of that path", async () => {
+  const e = env();
+  const s = await login(e);
+  const ops = new Ops(e.DB, () => EIGHT_PM);
+  const tg = fakeTg();
+  await handleVcUpdate(payMsg(10, 10, "host1"), {
+    ops, tg, config: { requirePreview: false, adminChatId: "999" }, now: EIGHT_PM,
+    vc: validateVcConfig({ online: true }), joinOrigin: ORIGIN, makeRoom: () => "h".repeat(24),
+  });
+  const row = await ops.one("SELECT * FROM vc_bookings WHERE charge_id = ?", "host1");
+  const admin = tg.calls.find((c) => c.m === "sendMessage" && String(c.p.chat_id) === "999");
+  assert.match(admin.p.text, /dashboard/);
+  assert.equal(/\/vc\/join\/|meet\.jit\.si/.test(admin.p.text), false);
+  assert.equal((await call(e, null, `/api/videocall/bookings/${row.id}/host`)).status, 401);
+  const early = await handleVcHostJoin(ops, row.id, EIGHT_PM - 1);
+  assert.equal(early.status, 403);
+  assert.equal(early.headers.get("location"), null);
+  assert.equal((await ops.one("SELECT started_at FROM vc_bookings WHERE id = ?", row.id)).started_at, null);
+  const open = await handleVcHostJoin(ops, row.id, EIGHT_PM + 60);
+  assert.equal(open.status, 302);
+  assert.equal(open.headers.get("location"), "https://meet.jit.si/" + "h".repeat(24));
+  assert.equal((await ops.one("SELECT started_at FROM vc_bookings WHERE id = ?", row.id)).started_at, null, "the host entering does not start the fan's paid time");
+  const listed = await (await call(e, s, "/api/videocall/bookings")).json();
+  assert.equal(listed.bookings[0].room, undefined);
+  assert.equal(listed.bookings[0].link, undefined);
+  await ops.run("UPDATE vc_bookings SET slot_start = ?, lock_end = ? WHERE id = ?", 4102444800, 4102444800 + 1800, row.id);
+  const viaHttp = await call(e, s, `/api/videocall/bookings/${row.id}/host`);
+  assert.equal(viaHttp.status, 403);
+  assert.equal(/meet\.jit\.si/.test(await viaHttp.text()), false);
 });
 
 test("automated photos, videos and albums are spoilers on every destination; the switch and test posts follow it", async () => {

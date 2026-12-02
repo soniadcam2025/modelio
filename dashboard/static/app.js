@@ -1542,10 +1542,12 @@ async function pageVideoCalls(main) {
         { label: "Slot", render: (r) => slotLabel(r.slot_start) },
         { label: "Lock end", render: (r) => slotLabel(r.lock_end) },
         { label: "Status", render: (r) => chip(r.status, r.status) },
-        { label: "", render: (r) => r.status === "refunded" ? null : h("button", { type: "button", class: "link danger", onclick: async () => {
-          if (!confirm("Refund this Stars payment?")) return;
-          if (await act(() => api(`/api/videocall/bookings/${r.id}/refund`, { method: "POST", body: {} }), "Refunded")) route();
-        } }, "Refund") },
+        { label: "", render: (r) => h("div", { class: "row" },
+          r.status === "paid" && r.slot_start ? h("a", { href: `/api/videocall/bookings/${r.id}/host`, target: "_blank", rel: "noreferrer" }, "Join") : null,
+          r.status === "refunded" ? null : h("button", { type: "button", class: "link danger", onclick: async () => {
+            if (!confirm("Refund this Stars payment?")) return;
+            if (await act(() => api(`/api/videocall/bookings/${r.id}/refund`, { method: "POST", body: {} }), "Refunded")) route();
+          } }, "Refund")) },
       ], book.bookings || [], { empty: "No video-call bookings yet" })));
 }
 

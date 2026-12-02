@@ -315,7 +315,7 @@ export function fanBookingText(slotLabel) {
 function adminText(row) {
   const name = row.first_name || "Fan";
   const user = row.username ? `@${row.username}` : "(no username)";
-  return `Video call booked\nFan: ${name} (${user})\nUser id: ${row.user_id}\nOption: ${row.minutes} min / ${row.stars} ⭐\nSlot: ${formatSlotIst(row.slot_start)} IST\nLock end: ${formatSlotIst(row.lock_end)} IST`;
+  return `Video call booked\nFan: ${name} (${user})\nUser id: ${row.user_id}\nOption: ${row.minutes} min / ${row.stars} ⭐\nSlot: ${formatSlotIst(row.slot_start)} IST\nLock end: ${formatSlotIst(row.lock_end)} IST\nJoin from the Video calls page in the dashboard.`;
 }
 
 async function remember(ops, userId, state, now) {
@@ -359,13 +359,20 @@ async function activeLocks(ops, now) {
   }).map((r) => ({ slot_start: Number(r.slot_start), lock_end: Number(r.lock_end) }));
 }
 
-// slot_start is the primary key of vc_slot_claims, so two payments cannot keep the same slot.
+// The insert is refused by a trigger when [slot_start, lock_end) overlaps a claim, including
+// a different start. On Postgres the trigger locks vc_claim_lock first, so two payments cannot
+// both pass the check. A plain INSERT ... WHERE NOT EXISTS is not enough there: two requests
+// can reserve different starts that still overlap. Same charge id returns the slot it already holds.
 async function claimSlot(ops, chargeId, minutes, now) {
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < 12; attempt++) {
     const slot = nextFreeSlot(now, minutes, await activeLocks(ops, now));
     if (!slot) throw new Error("No open video-call slot");
-    const claim = await ops.run("INSERT INTO vc_slot_claims (slot_start, charge_id, lock_end) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", slot.slot_start, chargeId, slot.lock_end);
-    if (claim.meta.changes === 1) return slot;
+    try {
+      const claim = await ops.run("INSERT INTO vc_slot_claims (slot_start, charge_id, lock_end) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", slot.slot_start, chargeId, slot.lock_end);
+      if (claim.meta.changes === 1) return slot;
+    } catch (e) {
+      if (!/slot overlap/i.test(String(e && e.message))) throw e;
+    }
     const mine = await ops.one("SELECT slot_start, lock_end FROM vc_slot_claims WHERE charge_id = ?", chargeId);
     if (mine) return { slot_start: Number(mine.slot_start), lock_end: Number(mine.lock_end) };
   }
@@ -546,12 +553,38 @@ export async function handleVcJoin(ops, token, now) {
     await ops.run("UPDATE vc_bookings SET status = 'ended' WHERE id = ? AND status = 'paid'", row.id);
     return joinPage("This call has ended.", 403);
   }
-  const room = String(row.room || "");
-  if (!/^[a-z0-9]{16,64}$/.test(room)) return joinPage("This call link is not valid.", 404);
+  return roomRedirect(row.room);
+}
+
+function roomRedirect(room) {
+  if (!/^[a-z0-9]{16,64}$/.test(String(room || ""))) return joinPage("This call link is not valid.", 404);
   return new Response(null, {
     status: 302,
     headers: { location: jitsiLink(room), "referrer-policy": "no-referrer", "cache-control": "no-store" },
   });
+}
+
+// Signed-in dashboard only. Does not start the fan's timer and does not use the fan's join token.
+export async function handleVcHostJoin(ops, id, now) {
+  await releaseExpired(ops, now);
+  const row = await ops.one("SELECT * FROM vc_bookings WHERE id = ?", Number(id));
+  if (!row || row.status === "needs_review" || row.slot_start == null || row.slot_start === "") return joinPage("This call link is not valid.", 404);
+  if (row.status === "refunded") return joinPage("This booking was refunded.", 403);
+  if (row.status === "invalidated") return joinPage(INVALIDATED_TEXT, 403);
+  if (row.status === "ended") return joinPage("This call has ended.", 403);
+  const slot = Number(row.slot_start);
+  if (now < slot) return joinPage(`Please come back at ${formatSlotIst(slot)} IST. The room is not open before the slot.`, 403);
+  const started = startedAtOf(row);
+  if (started == null && now > slot + GRACE_SECONDS) {
+    await ops.run("UPDATE vc_bookings SET status = 'invalidated' WHERE id = ? AND started_at IS NULL AND status = 'paid'", row.id);
+    await ops.run("DELETE FROM vc_slot_claims WHERE charge_id = ?", row.charge_id);
+    return joinPage(INVALIDATED_TEXT, 403);
+  }
+  if (started != null && now >= started + Number(row.minutes) * 60) {
+    await ops.run("UPDATE vc_bookings SET status = 'ended' WHERE id = ? AND status = 'paid'", row.id);
+    return joinPage("This call has ended.", 403);
+  }
+  return roomRedirect(row.room);
 }
 
 function missingChat(target) {

@@ -10,7 +10,7 @@ import { handleUpdate, verifyUpdate } from "./updates.js";
 import { FEATURES, JOIN_POLICIES, Ops, OpsError, TARGETS } from "./ops.js";
 import { queueManualAutoPost, readAutopost, runCycle, sendItem, sendQueuedItem } from "./scheduler.js";
 import { SendOnlyTelegram } from "./telegram.js";
-import { bookingSummary, handleVcJoin, handleVcWebhook, listBookings, loadVcConfig, refundBooking, registerVcWebhook, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, vcClient } from "./videocall.js";
+import { bookingSummary, handleVcHostJoin, handleVcJoin, handleVcWebhook, listBookings, loadVcConfig, refundBooking, registerVcWebhook, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, vcClient } from "./videocall.js";
 import { AdminAccount, AuthCheckError, PASSWORD_HASH_KEY, SESSIONS_AFTER_KEY } from "./account.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import BUNDLED_ASSETS from "./assets.generated.js";
@@ -561,6 +561,7 @@ function routes() {
     return json(out);
   });
   add("GET", "/api/videocall/bookings", async (c) => json({ totals: await bookingSummary(c.ops), bookings: await listBookings(c.ops) }));
+  add("GET", "/api/videocall/bookings/(\\d+)/host", async (c, m) => handleVcHostJoin(c.ops, m[1], c.ops.now()));
   add("POST", "/api/videocall/bookings/(\\d+)/refund", async (c, m) => {
     if (!c.env.VC_BOT_TOKEN) throw new OpsError("VC_BOT_TOKEN is not set");
     return json(await refundBooking(c.ops, vcClient(c.env), m[1], c.actor));

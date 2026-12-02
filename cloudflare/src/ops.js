@@ -157,7 +157,7 @@ export function validateContent(data) {
 
 export const BACKUP_TABLES = ["settings", "content_items", "captions", "profiles", "join_requests", "admin_actions", "moderation_rules",
   "moderation_log", "reaction_counts", "reminders_sent", "audit_log", "payments", "trials", "member_events", "pending_unbans",
-  "auto_paid_runs", "auto_paid_posted", "bots", "bot_channels", "integration_secrets", "vc_bookings", "vc_sessions", "vc_slot_claims"];
+  "auto_paid_runs", "auto_paid_posted", "bots", "bot_channels", "integration_secrets", "vc_bookings", "vc_sessions", "vc_slot_claims", "vc_claim_lock"];
 
 function summarize(userId, profile, payments, trials, events, now) {
   profile = profile || { user_id: userId, username: "", first_name: "", source: "", tags: "", notes: "", first_seen: null, last_seen: null };
