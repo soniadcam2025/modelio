@@ -548,7 +548,10 @@ function routes() {
     return json({ ...cfg, vc_bot_configured: !!c.env.VC_BOT_TOKEN, webhook_secret_configured: !!c.env.VC_WEBHOOK_SECRET,
       admin_chat_configured: !!c.config.adminChatId, group_configured: !!c.config.groupChatId, vip_configured: !!c.config.vipChannelId });
   });
-  add("PUT", "/api/videocall", async (c) => json(await saveVcConfig(c.ops, await body(c.request), c.actor, c.config)));
+  add("PUT", "/api/videocall", async (c) => {
+    const tg = new SendOnlyTelegram({ token: c.env.BOT_TOKEN, previewChatId: c.config.previewChatId, requirePreview: c.config.requirePreview });
+    return json(await saveVcConfig(c.ops, await body(c.request), c.actor, c.config, { tg }));
+  });
   add("POST", "/api/videocall/test-post", async (c) => {
     const tg = new SendOnlyTelegram({ token: c.env.BOT_TOKEN, previewChatId: c.config.previewChatId, requirePreview: c.config.requirePreview });
     const results = await sendVcTestPromo(tg, c.ops, c.config);
@@ -636,7 +639,7 @@ export async function runScheduled(env, now = Math.floor(Date.now() / 1000), fet
     return token ? new SendOnlyTelegram({ token, previewChatId: config.previewChatId, requirePreview: config.requirePreview, fetchImpl }) : null;
   };
   const summary = await runCycle(tg, ops, config, now, makeAlert(tg, ops, config, now), { liveDb: env.LIVE_DB || null, bots, tgForBot, bucket: env.MEDIA || null });
-  if (!summary.paused) summary.vc_promo = await sendDailyVcPromo(tg, ops, config, now);
+  summary.vc_promo = await sendDailyVcPromo(tg, ops, config, now, { send: !summary.paused });
   return { mode, summary, simulated: tg.simulated.length };
 }
 

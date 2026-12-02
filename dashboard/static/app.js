@@ -1472,11 +1472,11 @@ async function pageVideoCalls(main) {
   const [cfg, book] = await Promise.all([api("/api/videocall"), api("/api/videocall/bookings")]);
   const t = book.totals || {};
   const online = h("button", { class: "switch", role: "switch", "aria-checked": String(!!cfg.online), "aria-label": "Online now",
-    onclick: async () => { if (await act(() => api("/api/videocall", { method: "PUT", body: { ...cfg, online: !cfg.online } }), cfg.online ? "Offline" : "Online now")) route(); } });
+    onclick: async () => { if (await act(() => api("/api/videocall", { method: "PUT", body: { ...cfg, online: !cfg.online, online_action: "set" } }), cfg.online ? "Offline" : "Online now")) route(); } });
   const channel = h("input", { type: "checkbox", checked: !!cfg.promo.channel_enabled });
   const group = h("input", { type: "checkbox", checked: !!cfg.promo.group_enabled });
   const vip = h("input", { type: "checkbox", checked: !!cfg.promo.vip_enabled });
-  const interval = h("select", {}, ["24", "12", "4"].map((n) => h("option", { value: n, selected: String(cfg.promo.interval_hours || 24) === n }, n === "24" ? "Every 24 hours" : `Every ${n} hours`)));
+  const interval = h("select", {}, ["24", "12", "4", "1"].map((n) => h("option", { value: n, selected: String(cfg.promo.interval_hours || 24) === n }, { 24: "Every 24 hours", 12: "Every 12 hours", 4: "Every 4 hours", 1: "Every 1 hour" }[n])));
   const time = h("input", { type: "time", value: cfg.promo.time_ist || "21:00", required: true });
   const text = h("textarea", { maxlength: 1000, required: true, rows: 5 }); text.value = cfg.promo.text || "";
   const username = h("input", { value: cfg.bot_username || "", placeholder: "ShakhiraVideoCallBot", maxlength: 32 });
@@ -1485,7 +1485,6 @@ async function pageVideoCalls(main) {
   const max = h("input", { type: "number", min: 1, max: 1440, value: cfg.max_minutes, required: true });
   const rate = h("input", { type: "number", min: 1, value: cfg.other_stars_per_minute, required: true });
   const saveBody = () => ({
-    online: !!cfg.online,
     bot_username: username.value.trim(),
     min_minutes: min.value, max_minutes: max.value, other_stars_per_minute: rate.value,
     presets_text: presets.value,
@@ -1505,7 +1504,7 @@ async function pageVideoCalls(main) {
   put(main,
     head("Video calls", "Paid 1-on-1 calls on @ShakhiraVideoCallBot. The call link is sent only in that bot's private chat."),
     h("section", { class: "card" }, h("h2", {}, "Online"),
-      h("div", { class: "toggle-row" }, h("div", {}, h("div", {}, cfg.online ? "Online now" : "Offline"), h("div", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open. This switch starts off.")), online),
+      h("div", { class: "toggle-row" }, h("div", {}, h("div", {}, cfg.online ? "Online now" : "Offline"), h("div", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open. Switching Online from off to on posts one promo straight away and starts a 3-hour timer; if you leave it on, it turns itself off after 3 hours. Switching it off stops promo posts. This switch starts off.")), online),
       h("div", { class: "row" },
         chip(cfg.vc_bot_configured ? "posted" : "pending", cfg.vc_bot_configured ? "VC bot token set" : "VC_BOT_TOKEN not set"),
         chip(cfg.webhook_secret_configured ? "posted" : "pending", cfg.webhook_secret_configured ? "Webhook secret set" : "VC_WEBHOOK_SECRET not set"),
@@ -1520,8 +1519,8 @@ async function pageVideoCalls(main) {
       h("label", { class: "inline field" }, channel, " Post to the public channel"),
       h("label", { class: "inline field" }, vip, " Post to the VIP channel"),
       h("label", { class: "inline field" }, group, " Post to the free group"),
-      field("How often", interval, "Starts at every 24 hours. 12 and 4 repeat the same post from the time below."),
-      field("First time (India)", time, "The first post of the day. Later posts, if you chose 12 or 4 hours, follow this time."),
+      field("How often", interval, "Every 1 hour, every 4 hours, every 12 hours, or every 24 hours. After Online is switched on, repeats follow this interval from the switch-on time."),
+      field("First time (India)", time, "Used for the schedule until the next time Online goes from off to on. After that switch, repeats start from the switch-on time and this field no longer sets them."),
       field("Text", text),
       field("Video-call bot username", username, "Leave blank to use VC_BOT_USERNAME, or ShakhiraVideoCallBot. Buttons open this bot, not a personal profile."),
       h("div", { class: "row" }, h("button", { type: "submit" }, "Save promo"),
