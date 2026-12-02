@@ -1491,7 +1491,7 @@ async function pageVideoCalls(main) {
     promo: {
       channel_enabled: channel.checked, group_enabled: group.checked, vip_enabled: vip.checked,
       interval_hours: Number(interval.value), time_ist: time.value, text: text.value,
-      button_label: cfg.promo.button_label || "Video Call",
+      button_label: cfg.promo.button_label || "📞 Video Call with me",
     },
   });
   const slotLabel = (sec) => {
@@ -1504,7 +1504,7 @@ async function pageVideoCalls(main) {
   put(main,
     head("Video calls", "Paid 1-on-1 calls on @ShakhiraVideoCallBot. The call link is sent only in that bot's private chat."),
     h("section", { class: "card" }, h("h2", {}, "Online"),
-      h("div", { class: "toggle-row" }, h("div", {}, h("div", {}, cfg.online ? "Online now" : "Offline"), h("div", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open. Switching Online from off to on posts one promo straight away and starts a 3-hour timer; if you leave it on, it turns itself off after 3 hours. Switching it off stops promo posts. This switch starts off.")), online),
+      h("div", { class: "toggle-row" }, h("div", {}, h("div", {}, cfg.online ? "Online now" : "Offline"), h("div", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open. Switching Online from off to on posts one invite straight away to each destination that is already ticked, and starts a 3-hour auto-off. If you leave it on, it turns itself off after 3 hours. Once that schedule is active, repeats are counted from the switch-on time, not from First time. If you save a newly ticked destination within 30 minutes of turning Online on, that destination also gets the first invite on the next check inside that window. Switching it off stops further invites. This switch starts off.")), online),
       h("div", { class: "row" },
         chip(cfg.vc_bot_configured ? "posted" : "pending", cfg.vc_bot_configured ? "VC bot token set" : "VC_BOT_TOKEN not set"),
         chip(cfg.webhook_secret_configured ? "posted" : "pending", cfg.webhook_secret_configured ? "Webhook secret set" : "VC_WEBHOOK_SECRET not set"),
@@ -1515,16 +1515,18 @@ async function pageVideoCalls(main) {
       h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/videocall/register-webhook", { method: "POST", body: {} }), "Webhook registered")) route(); } }, "Register video-call webhook")),
     h("form", { class: "card", onsubmit: async (e) => { e.preventDefault(); if (await act(() => api("/api/videocall", { method: "PUT", body: saveBody() }), "Saved")) route(); } },
       h("h2", {}, "Promo post"),
-      h("p", { class: "small muted" }, "The main bot can post this to the public channel, the VIP channel, and the free group. Each switch starts off, so nothing is posted until you turn one on. Stars are not charged in the post: each price button opens a private chat with the video-call bot, which sends the invoice there."),
+      h("p", { class: "small muted" }, "The main bot can post this to the public channel, the VIP channel, and the free group. Each switch starts off, so nothing is posted until you turn one on. Stars are not charged in the post: each price button opens a private chat with the video-call bot, which sends the invoice there. Those buttons come from the price presets, for example 10⭐️/10minutes😊. A stored button label is not used on the post."),
+      h("p", { class: "small muted" }, "After Online is switched on, photos come from the R2 folder named exactly auto VC and are sent as spoilers. Consecutive invites rotate, so the same image is not repeated when more than one photo is available. If that folder has no photo, a video in auto VC is used as a spoiler. If it has neither, the only fallback is a photo directly in public, public/photos, or public/auto-post — never VIP, paid, drafts, archive, or group. Each of those Online-schedule invites is deleted after 15 minutes."),
       h("label", { class: "inline field" }, channel, " Post to the public channel"),
       h("label", { class: "inline field" }, vip, " Post to the VIP channel"),
       h("label", { class: "inline field" }, group, " Post to the free group"),
-      field("How often", interval, "Every 1 hour, every 4 hours, every 12 hours, or every 24 hours. After Online is switched on, repeats follow this interval from the switch-on time."),
-      field("First time (India)", time, "Used for the schedule until the next time Online goes from off to on. After that switch, repeats start from the switch-on time and this field no longer sets them."),
+      field("How often", interval, "Only every 1 hour, every 4 hours, every 12 hours, or every 24 hours. After Online is switched on, repeats follow this interval from the switch-on time, not from First time."),
+      field("First time (India)", time, "Used for the older clock only, before this Online switch has been used. Switching Online off stops that clock. After Online goes from off to on, repeats start from the switch-on time and this field no longer sets them."),
       field("Text", text),
       field("Video-call bot username", username, "Leave blank to use VC_BOT_USERNAME, or ShakhiraVideoCallBot. Buttons open this bot, not a personal profile."),
       h("div", { class: "row" }, h("button", { type: "submit" }, "Save promo"),
-        h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/videocall/test-post", { method: "POST", body: {} }), "Test post sent")) route(); } }, "Send test post now"))),
+        h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/videocall/test-post", { method: "POST", body: {} }), "Test post sent")) route(); } }, "Send test post now")),
+      h("p", { class: "banner warn" }, "Send test post now still sends a text message to the public channel, the free group, and the VIP channel, even if those ticks are off. It is not deleted after 15 minutes.")),
     h("form", { class: "card", onsubmit: async (e) => { e.preventDefault(); if (await act(() => api("/api/videocall", { method: "PUT", body: saveBody() }), "Saved")) route(); } },
       h("h2", {}, "Prices (Telegram Stars)"),
       field("Presets (minutes=stars)", presets, "Example: 10=10, 40=30, 100=90. The promo post gets one button per preset. A typed number that matches a preset uses that price."),
@@ -1544,7 +1546,9 @@ async function pageVideoCalls(main) {
         { label: "", render: (r) => h("div", { class: "row" },
           r.status === "paid" && r.slot_start ? h("a", { href: `/api/videocall/bookings/${r.id}/host`, target: "_blank", rel: "noreferrer" }, "Join") : null,
           r.status === "refunded" ? null : h("button", { type: "button", class: "link danger", onclick: async () => {
-            if (!confirm("Refund this Stars payment?")) return;
+            const started = r.started_at != null && r.started_at !== "";
+            const state = started ? "This call has already started." : "This call has not started.";
+            if (!confirm(`${state} Refund this Stars payment?`)) return;
             if (await act(() => api(`/api/videocall/bookings/${r.id}/refund`, { method: "POST", body: {} }), "Refunded")) route();
           } }, "Refund")) },
       ], book.bookings || [], { empty: "No video-call bookings yet" })));
