@@ -1,6 +1,6 @@
 # Shakhira video-call support
 
-This is a support and setup guide for the Shakhira admin Worker and its paid video-call feature, as the code stands in `soniadcam2025/modelio` on `main` at commit `eae6ff9` (PR #25 merged and deployed). It is a local draft only. It does not belong in the repository and it contains no secret values.
+This is a support and setup guide for the Shakhira admin Worker and its paid video-call feature, as the code stands in `soniadcam2025/modelio` on `main` at commit `eae6ff9` (PR #25 merged and deployed). It contains no secret values.
 
 **Do not commit secrets, tokens, passwords, or private chat IDs.** Keep those in Cloudflare Worker secrets, the Supabase dashboard, BotFather, GitHub Actions secrets, or a password manager. Never put them in git, in this file, or in chat.
 

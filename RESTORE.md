@@ -1,6 +1,6 @@
 # Shakhira restore checklist
 
-How to rebuild the Shakhira admin Worker and video-call setup if the Worker, the database, or a binding is deleted. This is a local draft only. It does not belong in the repository.
+How to rebuild the Shakhira admin Worker and video-call setup if the Worker, the database, or a binding is deleted.
 
 ## Secrets must never be committed
 
