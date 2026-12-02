@@ -13,8 +13,8 @@ FAILURE_WINDOW = 15 * 60
 
 
 def hash_password(password: str, iterations: int = PBKDF2_ITERATIONS, salt: bytes | None = None) -> str:
-    if len(password) < 12:
-        raise ValueError("Use a password of at least 12 characters")
+    if len(password) < 6:
+        raise ValueError("Use a password of at least 6 characters")
     salt = salt or secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
     # ':' separators (not '$') so shells, docker-compose and .env loaders never try to expand the value.

@@ -27,7 +27,7 @@ live bot D1 shakhira-vip ──(after approval L4: read-only member sync)──�
 ### Sign-in
 - Email and password go through Supabase Auth.
 - The account must have `app_metadata.shakhira_admin = true`. Only the secret key can set this, so a user cannot grant it to themselves.
-- Public sign-up is disabled and passwords must be at least 12 characters.
+- Public sign-up is disabled. A new password must be at least 6 characters; letters and numbers are fine.
 - After sign-in, the dashboard issues its own signed session cookie: HttpOnly, Secure, SameSite=Strict, valid 12 hours, plus a CSRF token.
 - Failed sign-ins are rate-limited: 5 per address and 20 overall per 15 minutes.
 

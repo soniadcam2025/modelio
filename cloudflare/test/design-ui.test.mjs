@@ -45,12 +45,34 @@ test("workers.dev and any other host serve the legacy dashboard unchanged", asyn
   }
 });
 
-test("the legacy dashboard files are untouched in git", () => {
-  const diff = execSync("git diff -- dashboard/static/index.html dashboard/static/app.js dashboard/static/styles.css", {
-    cwd: new URL("../..", import.meta.url),
-    encoding: "utf8",
+test("the legacy dashboard differs from main only in the password hint", () => {
+  const root = new URL("../..", import.meta.url);
+  // A pull-request checkout is often one commit deep, so main is not a local revision.
+  const base = ["main", "origin/main"].find((ref) => {
+    try { execSync(`git rev-parse --verify ${ref}`, { cwd: root, stdio: "ignore" }); return true; } catch { return false; }
   });
-  assert.equal(diff, "");
+  if (!base) {
+    assert.equal(execSync("git diff -- dashboard/static", { cwd: root, encoding: "utf8" }), "");
+    assert.match(legacyJs, /Too short: at least 6 characters/);
+    assert.match(legacyJs, /At least 6 characters\. Letters and numbers are fine\./);
+    assert.equal(legacyJs.includes("at least 12 characters"), false);
+    assert.equal(legacyJs.includes("16+ characters"), false);
+    return;
+  }
+  const diff = execSync(`git diff ${base} -- dashboard/static`, { cwd: root, encoding: "utf8" });
+  const lines = [...diff.matchAll(/^[-+](?![+-])(.*)$/gm)].map((m) => m[1]);
+  const allowed = new Set([
+    'const strengthHint = (pw) => !pw ? "" : pw.length < 12 ? "Too short: at least 12 characters"',
+    '  : (pw.length < 16 && [/[a-z]/, /[A-Z]/, /\\d/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length < 3) ? "Mix at least three of: lowercase, uppercase, numbers, symbols (or 16+ characters)" : "Strong enough";',
+    'const strengthHint = (pw) => !pw ? "" : pw.length < 6 ? "Too short: at least 6 characters"',
+    '  : (/^(.)\\1+$/.test(pw) || /^(password|qwerty|123456)/i.test(pw)) ? "This password is too easy to guess" : "Letters and numbers are fine";',
+    '      h("section", { class: "card" }, h("h2", {}, "Change password"), h("p", { class: "small muted" }, "At least 12 characters mixing letters, numbers and symbols, or 16+ characters. Other sessions are signed out afterwards."), pwForm),',
+    '      h("section", { class: "card" }, h("h2", {}, "Change password"), h("p", { class: "small muted" }, "At least 6 characters. Letters and numbers are fine. Other sessions are signed out afterwards."), pwForm),',
+  ]);
+  assert.equal(lines.length, allowed.size);
+  for (const line of lines) assert.equal(allowed.has(line), true, line);
+  assert.equal(diff.includes("index.html"), false);
+  assert.equal(diff.includes("styles.css"), false);
 });
 
 test("an ASSETS binding still serves the legacy host and does not replace the design host", async () => {
@@ -166,17 +188,50 @@ test("phone theme tokens sit under the 820px layout and the Claude desktop shell
   assert.match(desktop, /--bg:#0A090B/);
   assert.match(desktop, /--gold:#E6C88F/);
   assert.match(desktop, /\.app\{display:flex/);
-  assert.match(desktop, /Instrument Serif/);
+  const ios = '-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",Manrope,"Helvetica Neue",system-ui,sans-serif';
+  assert.match(desktop, new RegExp("--f-ui:" + ios.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(desktop, new RegExp("--f-disp:" + ios.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(desktop, /--f-mono:'JetBrains Mono'/);
+  assert.equal(desktop.includes("--f-disp:'Instrument Serif'"), false);
+  assert.equal(desktop.includes("--f-ui:'Manrope'"), false);
   assert.equal(desktop.includes("#050406"), false);
   assert.equal(desktop.includes("#F8EEEA"), false);
   assert.equal(desktop.includes("#C5303C"), false);
   const phone = css.slice(marker);
+  assert.match(phone, new RegExp("--ph-font:" + ios.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   for (const hex of ["#050406", "#FF6B9E", "#EBC873", "#FFD98A", "#FF8DB5", "#F8EEEA", "#C5303C", "#A67C18", "#CC5A42", "#C08924", "#1F1012"]) {
     assert.ok(phone.includes(hex), hex);
   }
   assert.equal(phone.includes("#C2185B"), false);
   assert.match(phone, /\[data-mode="dark"\]/);
   assert.match(phone, /\[data-mode="light"\]/);
+  assert.match(phone, /\.large\{font:700 22px/);
+  assert.match(phone, /\.shell-phone \.card\{[^}]*border-radius:20px[^}]*padding:12px/);
+  assert.match(phone, /\.shell-phone \.pv\{[^}]*12px[^}]*gap:8px/);
+  assert.match(phone, /\.tabbar\{[^}]*height:56px/);
+  assert.match(phone, /\.ph-row\{[^}]*min-height:44px/);
+  assert.match(phone, /\.numgrad\{font:700 24px/);
+  assert.match(phone, /\.shell-phone \.kpi \.v\{[^}]*font-size:24px/);
+  assert.match(phone, /\.shell-phone \.btn,.login-phone \.btn\{[^}]*min-height:44px/);
+  assert.match(phone, /\.media-phone/);
+  assert.match(phone, /\.media-phone \.media-tile\{[^}]*overflow:visible/);
+  assert.match(phone, /\.shell-phone \.banner:not\(\.b-warn\):not\(\.b-bad\):not\(\.b-info\):not\(\.b-gold\):not\(\.b-ok\):not\(\.warn\):not\(\.bad\)/);
+  assert.match(designJs, /function clampMenu/);
+  assert.match(phone, /\.type-chips/);
+  assert.match(phone, /\.folder-chip/);
+  assert.equal(desktop.includes(".media-phone"), false);
+  assert.match(designJs, /class: "media-page media-phone"/);
+  assert.match(designJs, /class: "type-chips"/);
+  assert.match(designJs, /class: "folder-chips"/);
+  assert.match(designJs, /class: "media-layout"/);
+  assert.match(designJs, /Select all matching/);
+  assert.match(designJs, /Select current page/);
+  assert.match(designJs, /New folder/);
+  assert.match(designJs, /List view/);
+  assert.match(designJs, /Search all folders/);
+  assert.match(designJs, /Any date/);
+  assert.match(designJs, /\/api\/media\/folders/);
+  assert.match(designJs, /\/api\/media\/files\?folder=/);
   assert.match(designJs, /localStorage\.getItem\("sk-theme"\)/);
   assert.match(designJs, /dataset\.mode/);
   assert.match(designJs, /prefers-color-scheme/);

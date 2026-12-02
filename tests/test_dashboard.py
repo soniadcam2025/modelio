@@ -39,8 +39,9 @@ def login(client) -> dict:
 def test_password_hashing():
     assert verify_password(PASSWORD, HASH) and not verify_password("wrong password!", HASH)
     assert not verify_password(PASSWORD, "garbage")
+    hash_password("abc123")
     with pytest.raises(ValueError):
-        hash_password("short")
+        hash_password("abc12")
 
 
 def test_everything_requires_sign_in(client):
