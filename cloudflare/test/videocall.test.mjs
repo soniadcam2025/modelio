@@ -1114,11 +1114,8 @@ test("a promo delete keeps an Online off and a delete saved while Telegram was i
     call: async (method) => {
       calls.push(method);
       if (method === "deleteMessage") {
+        await saveVcConfig(ops, promoBody({ online: false }, { text: "saved during delete" }), "admin", config);
         const cur = JSON.parse(await ops.getSetting("vc:config"));
-        cur.online = false;
-        cur.online_since = null;
-        cur.promo_schedule = "anchored";
-        cur.other_stars_per_minute = 8;
         cur.promo_deletes = [...(cur.promo_deletes || []), { chat_id: "@extra", message_id: 99, delete_at: T + 50_000 }];
         await ops.setSetting("vc:config", JSON.stringify(cur));
         return true;
@@ -1132,7 +1129,7 @@ test("a promo delete keeps an Online off and a delete saved while Telegram was i
   const after = JSON.parse(await ops.getSetting("vc:config"));
   assert.equal(after.online, false);
   assert.equal(after.online_since, null);
-  assert.equal(after.other_stars_per_minute, 8);
+  assert.equal(after.promo.text, "saved during delete");
   assert.equal(after.promo_deletes.some((d) => d.message_id === 5001), false);
   assert.equal(after.promo_deletes.some((d) => d.message_id === 99), true);
   assert.deepEqual(calls.filter((m) => m.startsWith("send")), ["sendMessage"]);
@@ -1200,4 +1197,9 @@ test("saving promo or prices after auto-off does not turn Online back on or drop
   assert.equal(saved.promo_deletes.some((d) => d.message_id === 99), true);
   assert.equal(calls.filter((c) => c.method.startsWith("send")).length, 1);
   assert.equal(JSON.parse(await realGet("vc:config")).online_action, undefined);
+  const switched = await saveVcConfig(ops, promoBody({ online: true }, { interval_hours: 4 }), "admin", config, { tg });
+  assert.equal(switched.online, true);
+  assert.equal(switched.online_since, now);
+  assert.equal(switched.promo_schedule, "anchored");
+  assert.equal(calls.filter((c) => c.method.startsWith("send")).length, 2);
 });
