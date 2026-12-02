@@ -31,7 +31,7 @@ const VC_PROMO_FOLDER = "auto VC";
 const PUBLIC_PHOTO_FOLDERS = ["public", "public/photos", "public/auto-post"];
 const SERVER_KEYS = new Set(["online_since", "promo_schedule", "last_image_key", "promo_deletes"]);
 const PRESENTATION_KEYS = new Set(["vc_bot_configured", "webhook_secret_configured", "admin_chat_configured", "group_configured", "vip_configured"]);
-const TOP_SKIP = new Set(["online", "bot_username", "min_minutes", "max_minutes", "other_stars_per_minute", "presets", "presets_text", "promo", ...SERVER_KEYS, ...PRESENTATION_KEYS]);
+const TOP_SKIP = new Set(["online", "online_action", "bot_username", "min_minutes", "max_minutes", "other_stars_per_minute", "presets", "presets_text", "promo", ...SERVER_KEYS, ...PRESENTATION_KEYS]);
 const PROMO_SKIP = new Set(["channel_enabled", "group_enabled", "vip_enabled", "interval_hours", "time_ist", "text", "button_label"]);
 const AWAIT_SECONDS = 2 * 3600;
 const STAR_CAP = 100_000;
@@ -212,43 +212,71 @@ export function normalizeVcConfig(raw, config = {}) {
 export async function loadVcConfig(ops, config = {}) {
   return normalizeVcConfig(await ops.getSetting(VC_CONFIG_KEY, "{}"), config);
 }
-export async function saveVcConfig(ops, body, actor, config = {}, hooks = {}) {
-  const prevRaw = parseVcRaw(await ops.getSetting(VC_CONFIG_KEY, "{}"));
-  const prev = normalizeVcConfig(prevRaw, config);
-  const validated = validateVcConfig(body);
-  validated.bot_username = validated.bot_username || fallbackUsername(config);
+
+// One statement, so a cron write cannot replace a save that landed while Telegram was in flight.
+// The compare fails when the stored JSON changed; the caller retries against the new row.
+const VC_CAS_UPDATE = "UPDATE settings SET value = ? WHERE key = ? AND value = ?";
+async function commitVcRaw(ops, mutate) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const current = await ops.getSetting(VC_CONFIG_KEY, null);
+    const raw = parseVcRaw(current ?? "{}");
+    const outcome = mutate(raw) || {};
+    const next = JSON.stringify(raw);
+    if (current !== null && next === current) return outcome;
+    if (current === null) {
+      const inserted = await ops.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", VC_CONFIG_KEY, next);
+      if (Number(inserted.meta?.changes) === 1) return outcome;
+      continue;
+    }
+    const claim = await ops.run(VC_CAS_UPDATE, next, VC_CONFIG_KEY, current);
+    if (Number(claim.meta?.changes) === 1) return outcome;
+  }
+  throw new OpsError("Video-call settings were updated at the same time. Nothing was overwritten.");
+}
+
+// Promo and price saves do not carry Online. Only online_action "set" (the Online switch) may change it,
+// and the timer, image cursor and delete queue always come from the row just read, never from the form.
+function applyVcSave(raw, body, validated) {
   const bodyObj = body && typeof body === "object" && !Array.isArray(body) ? body : {};
   const bodyPromo = bodyObj.promo && typeof bodyObj.promo === "object" ? bodyObj.promo : {};
-  const prevPromo = prevRaw.promo && typeof prevRaw.promo === "object" ? prevRaw.promo : {};
-  const next = { ...prevRaw };
-  next.online = validated.online;
-  next.bot_username = validated.bot_username;
-  next.min_minutes = validated.min_minutes;
-  next.max_minutes = validated.max_minutes;
-  next.other_stars_per_minute = validated.other_stars_per_minute;
-  next.presets = validated.presets;
-  next.promo = { ...prevPromo };
-  for (const key of PROMO_SKIP) next.promo[key] = validated.promo[key];
-  copyUnknown(next, bodyObj, TOP_SKIP);
-  copyUnknown(next.promo, bodyPromo, PROMO_SKIP);
-  for (const key of PRESENTATION_KEYS) delete next[key];
-  // Client copies of the timer, the image cursor and the delete queue are ignored.
-  next.online_since = prev.online_since;
-  next.promo_schedule = prev.promo_schedule;
-  next.last_image_key = prev.last_image_key;
-  next.promo_deletes = prev.promo_deletes;
+  const prevPromo = raw.promo && typeof raw.promo === "object" && !Array.isArray(raw.promo) ? raw.promo : {};
+  const wasOnline = raw.online === true;
+  const setsOnline = bodyObj.online_action === "set";
+  raw.bot_username = validated.bot_username;
+  raw.min_minutes = validated.min_minutes;
+  raw.max_minutes = validated.max_minutes;
+  raw.other_stars_per_minute = validated.other_stars_per_minute;
+  raw.presets = validated.presets;
+  raw.promo = { ...prevPromo };
+  for (const key of PROMO_SKIP) raw.promo[key] = validated.promo[key];
+  copyUnknown(raw, bodyObj, TOP_SKIP);
+  copyUnknown(raw.promo, bodyPromo, PROMO_SKIP);
+  for (const key of PRESENTATION_KEYS) delete raw[key];
+  delete raw.online_action;
+  raw.online = setsOnline ? validated.online : wasOnline;
+  return { wasOnline, setsOnline };
+}
+
+export async function saveVcConfig(ops, body, actor, config = {}, hooks = {}) {
+  const validated = validateVcConfig(body);
+  validated.bot_username = validated.bot_username || fallbackUsername(config);
   const now = ops.now();
-  const turnedOn = prev.online !== true && next.online === true;
-  const turnedOff = prev.online === true && next.online !== true;
-  if (turnedOn) {
-    next.online_since = now;
-    next.promo_schedule = "anchored";
-  } else if (turnedOff) {
-    next.online_since = null;
-    next.promo_schedule = "anchored";
-  }
-  await ops.setSetting(VC_CONFIG_KEY, JSON.stringify(next));
-  await ops.audit(actor, "vc_config", `online ${next.online ? "on" : "off"}; promo channel ${next.promo.channel_enabled ? "on" : "off"}, group ${next.promo.group_enabled ? "on" : "off"}, vip ${next.promo.vip_enabled ? "on" : "off"}; every ${next.promo.interval_hours}h`);
+  const { turnedOn } = await commitVcRaw(ops, (raw) => {
+    const { wasOnline, setsOnline } = applyVcSave(raw, body, validated);
+    const nowOnline = raw.online === true;
+    if (setsOnline && !wasOnline && nowOnline) {
+      raw.online_since = now;
+      raw.promo_schedule = "anchored";
+      return { turnedOn: true };
+    }
+    if (setsOnline && wasOnline && !nowOnline) {
+      raw.online_since = null;
+      raw.promo_schedule = "anchored";
+    }
+    return { turnedOn: false };
+  });
+  const saved = await loadVcConfig(ops, config);
+  await ops.audit(actor, "vc_config", `online ${saved.online ? "on" : "off"}; promo channel ${saved.promo.channel_enabled ? "on" : "off"}, group ${saved.promo.group_enabled ? "on" : "off"}, vip ${saved.promo.vip_enabled ? "on" : "off"}; every ${saved.promo.interval_hours}h`);
   if (turnedOn && hooks.tg) {
     try {
       await deliverVcPromo(hooks.tg, ops, config, await loadVcConfig(ops, config), `instant:${now}`, now, { anchored: true });
@@ -752,10 +780,8 @@ export function anchoredPromoSlots(onlineSince, interval, now, windowSeconds = 3
   return [{ slot: `a:${at}`, at }];
 }
 
-async function updateVcRaw(ops, mutate) {
-  const raw = parseVcRaw(await ops.getSetting(VC_CONFIG_KEY, "{}"));
-  mutate(raw);
-  await ops.setSetting(VC_CONFIG_KEY, JSON.stringify(raw));
+function deleteId(d) {
+  return `${String(d.chat_id)}\0${d.message_id}`;
 }
 
 async function ensureAutoVcFolder(bucket) {
@@ -848,8 +874,13 @@ async function deliverVcPromo(tg, ops, config, vc, slot, now, { anchored = false
     }
   }
   if (deletes.length || (sent && file)) {
-    await updateVcRaw(ops, (raw) => {
-      if (deletes.length) raw.promo_deletes = [...(Array.isArray(raw.promo_deletes) ? raw.promo_deletes : []), ...deletes];
+    await commitVcRaw(ops, (raw) => {
+      if (deletes.length) {
+        const existing = cleanDeletes(raw.promo_deletes);
+        const seen = new Set(existing.map(deleteId));
+        for (const d of deletes) if (!seen.has(deleteId(d))) existing.push(d);
+        raw.promo_deletes = existing;
+      }
       if (sent && file) raw.last_image_key = file.key;
     });
   }
@@ -857,36 +888,40 @@ async function deliverVcPromo(tg, ops, config, vc, slot, now, { anchored = false
 }
 
 async function deleteDuePromoMessages(tg, ops, now) {
-  const raw = parseVcRaw(await ops.getSetting(VC_CONFIG_KEY, "{}"));
-  const all = cleanDeletes(raw.promo_deletes);
-  if (!all.length) return 0;
-  const due = all.filter((d) => d.delete_at <= now);
+  const due = cleanDeletes(parseVcRaw(await ops.getSetting(VC_CONFIG_KEY, "{}")).promo_deletes).filter((d) => d.delete_at <= now);
   if (!due.length) return 0;
-  const keep = all.filter((d) => d.delete_at > now);
-  const retry = [];
+  const finished = new Set();
   let deleted = 0;
   for (const d of due) {
     try {
       await tg.call("deleteMessage", { chat_id: d.chat_id, message_id: d.message_id });
+      finished.add(deleteId(d));
       deleted++;
     } catch (e) {
-      if (e instanceof TelegramError && e.code === 400) continue;
-      retry.push(d);
+      if (e instanceof TelegramError && e.code === 400) finished.add(deleteId(d));
     }
   }
-  raw.promo_deletes = [...keep, ...retry];
-  await ops.setSetting(VC_CONFIG_KEY, JSON.stringify(raw));
+  if (finished.size) {
+    await commitVcRaw(ops, (raw) => {
+      raw.promo_deletes = cleanDeletes(raw.promo_deletes).filter((d) => !finished.has(deleteId(d)));
+    });
+  }
   return deleted;
 }
 
 async function autoOffIfDue(ops, vc, now) {
   if (vc.promo_schedule !== "anchored" || vc.online !== true || !Number.isInteger(vc.online_since)) return false;
   if (now < vc.online_since + AUTO_OFF_SECONDS) return false;
-  await updateVcRaw(ops, (raw) => {
+  const since = vc.online_since;
+  const { turned } = await commitVcRaw(ops, (raw) => {
+    const cur = readRuntime(raw);
+    if (raw.online !== true || cur.promo_schedule !== "anchored" || cur.online_since !== since) return { turned: false };
     raw.online = false;
     raw.online_since = null;
     raw.promo_schedule = "anchored";
+    return { turned: true };
   });
+  if (!turned) return false;
   await ops.audit("automation", "vc_auto_off", "online off after 3 hours");
   return true;
 }
@@ -897,7 +932,10 @@ export async function sendDailyVcPromo(tg, ops, config, now, opts = {}) {
   let vc = await loadVcConfig(ops, config);
   const deleted = await deleteDuePromoMessages(tg, ops, now);
   if (deleted) vc = await loadVcConfig(ops, config);
-  if (await autoOffIfDue(ops, vc, now)) return { skipped: "auto-off", deleted };
+  if (vc.promo_schedule === "anchored" && vc.online === true && Number.isInteger(vc.online_since) && now >= vc.online_since + AUTO_OFF_SECONDS) {
+    if (await autoOffIfDue(ops, vc, now)) return { skipped: "auto-off", deleted };
+    vc = await loadVcConfig(ops, config);
+  }
   if (!send) return { skipped: "paused", deleted };
   if (vc.promo_schedule === "anchored") {
     if (!vc.online) return { skipped: "offline", deleted };

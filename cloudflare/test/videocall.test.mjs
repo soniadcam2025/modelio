@@ -223,7 +223,7 @@ test("webhook secret is required, and staging preview does not invoice other peo
     assert.equal(ok.status, 200);
     assert.equal(calls[0].body.text, OFFLINE_TEXT);
     const open = env({ VC_WEBHOOK_SECRET: SECRET, VC_BOT_TOKEN: "999:VIDEO", REQUIRE_PREVIEW: "true", PREVIEW_CHAT_ID: "42" });
-    await saveVcConfig(new Ops(open.DB), { online: true }, "t", { vcBotUsername: "ShakhiraVideoCallBot" });
+    await saveVcConfig(new Ops(open.DB), { online: true, online_action: "set" }, "t", { vcBotUsername: "ShakhiraVideoCallBot" });
     calls.length = 0;
     assert.equal((await receiveVcWebhook(new Request(ORIGIN + "/api/vcbot/webhook", {
       method: "POST", headers: { "x-telegram-bot-api-secret-token": SECRET },
@@ -236,7 +236,7 @@ test("webhook secret is required, and staging preview does not invoice other peo
     const saved = env({ VC_WEBHOOK_SECRET: SECRET, VC_BOT_TOKEN: "999:VIDEO", REQUIRE_PREVIEW: "true" });
     const savedOps = new Ops(saved.DB);
     await savedOps.setSetting("preview_chat_id", "42");
-    await saveVcConfig(savedOps, { online: true }, "t", { vcBotUsername: "ShakhiraVideoCallBot" });
+    await saveVcConfig(savedOps, { online: true, online_action: "set" }, "t", { vcBotUsername: "ShakhiraVideoCallBot" });
     calls.length = 0;
     const postSaved = (id) => receiveVcWebhook(new Request(ORIGIN + "/api/vcbot/webhook", {
       method: "POST", headers: { "x-telegram-bot-api-secret-token": SECRET },
@@ -727,7 +727,7 @@ function recordingTg() {
   return { tg, calls };
 }
 const promoBody = (over = {}, promo = {}) => ({
-  online: false, bot_username: "ShakhiraVideoCallBot", min_minutes: 1, max_minutes: 120, other_stars_per_minute: 2,
+  online: false, online_action: "set", bot_username: "ShakhiraVideoCallBot", min_minutes: 1, max_minutes: 120, other_stars_per_minute: 2,
   presets: LIVE_PRESETS, promo: { channel_enabled: true, group_enabled: false, vip_enabled: false, interval_hours: 4, time_ist: "20:40", text: PROMO_TEXT, ...promo }, ...over,
 });
 
@@ -988,7 +988,7 @@ test("no ticked destination sends nothing, and a test post stays on its three ch
   assert.deepEqual(calls.map((c) => c.params.chat_id).sort(), ["-1001234567890", "-100555", "@yourshakhira"]);
   assert.equal(calls.some((c) => c.params.has_spoiler), false);
   const after = JSON.parse(await ops.getSetting("vc:config"));
-  assert.equal(after.promo_deletes.length, JSON.parse(before).promo_deletes?.length || 0);
+  assert.equal(after.promo_deletes?.length || 0, JSON.parse(before).promo_deletes?.length || 0);
 });
 
 test("dashboard saves keep runtime fields, unknown fields, presets and a saved 4-hour interval", async () => {
@@ -1075,6 +1075,8 @@ test("dashboard saves keep runtime fields, unknown fields, presets and a saved 4
   assert.match(app, /Every 24 hours/);
   assert.match(app, /First time \(India\)/);
   assert.match(app, /this field no longer sets them/);
+  assert.match(app, /online_action: "set"/);
+  assert.equal(app.includes("online: !!cfg.online"), false);
 });
 
 test("the Online switch from off to on sends the instant promo through the dashboard route", async () => {
@@ -1089,7 +1091,7 @@ test("the Online switch from off to on sends the instant promo through the dashb
     return new Response(JSON.stringify({ ok: true, result: { message_id: 77 } }));
   };
   try {
-    const saved = await (await call(e, s, "/api/videocall", { method: "PUT", body: { online: true, presets: LIVE_PRESETS, promo: { channel_enabled: true, group_enabled: false, vip_enabled: false, interval_hours: 4, time_ist: "20:40", text: PROMO_TEXT } } })).json();
+    const saved = await (await call(e, s, "/api/videocall", { method: "PUT", body: { online: true, online_action: "set", presets: LIVE_PRESETS, promo: { channel_enabled: true, group_enabled: false, vip_enabled: false, interval_hours: 4, time_ist: "20:40", text: PROMO_TEXT } } })).json();
     assert.equal(saved.online, true);
     assert.equal(saved.promo_schedule, "anchored");
     assert.equal(saved.presets.length, 4);
@@ -1100,4 +1102,102 @@ test("the Online switch from off to on sends the instant promo through the dashb
     assert.equal(saved.promo_deletes[0].message_id, 77);
     assert.equal(saved.promo_deletes[0].chat_id, "@yourshakhira");
   } finally { globalThis.fetch = real; }
+});
+
+test("a promo delete keeps an Online off and a delete saved while Telegram was in flight", async () => {
+  const T = Date.UTC(2026, 11, 2, 16, 0, 0) / 1000;
+  let now = T;
+  const ops = new Ops(makeD1(), () => now);
+  const config = vcChats();
+  const calls = [];
+  const tg = {
+    call: async (method) => {
+      calls.push(method);
+      if (method === "deleteMessage") {
+        const cur = JSON.parse(await ops.getSetting("vc:config"));
+        cur.online = false;
+        cur.online_since = null;
+        cur.promo_schedule = "anchored";
+        cur.other_stars_per_minute = 8;
+        cur.promo_deletes = [...(cur.promo_deletes || []), { chat_id: "@extra", message_id: 99, delete_at: T + 50_000 }];
+        await ops.setSetting("vc:config", JSON.stringify(cur));
+        return true;
+      }
+      return { message_id: 5001 };
+    },
+  };
+  await saveVcConfig(ops, promoBody({ online: true }), "admin", config, { tg });
+  now = T + 15 * 60;
+  await sendDailyVcPromo(tg, ops, config, now);
+  const after = JSON.parse(await ops.getSetting("vc:config"));
+  assert.equal(after.online, false);
+  assert.equal(after.online_since, null);
+  assert.equal(after.other_stars_per_minute, 8);
+  assert.equal(after.promo_deletes.some((d) => d.message_id === 5001), false);
+  assert.equal(after.promo_deletes.some((d) => d.message_id === 99), true);
+  assert.deepEqual(calls.filter((m) => m.startsWith("send")), ["sendMessage"]);
+});
+
+test("a promo send keeps a delete another writer stored after the queue was read", async () => {
+  const T = Date.UTC(2026, 11, 2, 16, 0, 0) / 1000;
+  const ops = new Ops(makeD1(), () => T);
+  const config = vcChats();
+  const { tg } = recordingTg();
+  const realRun = ops.run.bind(ops);
+  let injected = false;
+  ops.run = async (sql, ...args) => {
+    if (!injected && sql.startsWith("UPDATE settings SET value = ? WHERE key = ? AND value = ?") && args[1] === "vc:config") {
+      injected = true;
+      const cur = JSON.parse(args[2]);
+      cur.other_stars_per_minute = 8;
+      cur.promo_deletes = [...(cur.promo_deletes || []), { chat_id: "@extra", message_id: 99, delete_at: T + 50_000 }];
+      await realRun("UPDATE settings SET value = ? WHERE key = ?", JSON.stringify(cur), "vc:config");
+    }
+    return realRun(sql, ...args);
+  };
+  await saveVcConfig(ops, promoBody({ online: true }), "admin", config, { tg });
+  const after = JSON.parse(await ops.getSetting("vc:config"));
+  assert.equal(injected, true);
+  assert.equal(after.online, true);
+  assert.equal(after.other_stars_per_minute, 8);
+  assert.equal(after.promo_deletes.some((d) => d.message_id === 99), true);
+  assert.equal(after.promo_deletes.some((d) => d.message_id === 5001), true);
+});
+
+test("saving promo or prices after auto-off does not turn Online back on or drop a new delete", async () => {
+  const T = Date.UTC(2026, 11, 2, 16, 0, 0) / 1000;
+  let now = T;
+  const ops = new Ops(makeD1(), () => now);
+  const config = vcChats();
+  const { tg, calls } = recordingTg();
+  await saveVcConfig(ops, promoBody({ online: true }, { interval_hours: 1 }), "admin", config, { tg });
+  now = T + 3 * 3600;
+  assert.equal((await sendDailyVcPromo(tg, ops, config, now)).skipped, "auto-off");
+  const realGet = ops.getSetting.bind(ops);
+  const realSet = ops.setSetting.bind(ops);
+  let armed = true;
+  ops.getSetting = async (key, fallback) => {
+    const value = await realGet(key, fallback);
+    if (armed && key === "vc:config") {
+      armed = false;
+      const cur = JSON.parse(value);
+      cur.promo_deletes = [...(cur.promo_deletes || []), { chat_id: "@extra", message_id: 99, delete_at: T + 80_000 }];
+      await realSet(key, JSON.stringify(cur));
+    }
+    return value;
+  };
+  const stale = {
+    online: true, bot_username: "ShakhiraVideoCallBot", min_minutes: 1, max_minutes: 120, other_stars_per_minute: 9,
+    presets_text: "5=1, 10=10, 40=30, 100=90",
+    promo: { channel_enabled: true, group_enabled: false, vip_enabled: false, interval_hours: 4, time_ist: "20:40", text: PROMO_TEXT },
+  };
+  const saved = await saveVcConfig(ops, stale, "admin", config, { tg });
+  assert.equal(saved.online, false);
+  assert.equal(saved.online_since, null);
+  assert.equal(saved.promo_schedule, "anchored");
+  assert.equal(saved.other_stars_per_minute, 9);
+  assert.equal(saved.promo.interval_hours, 4);
+  assert.equal(saved.promo_deletes.some((d) => d.message_id === 99), true);
+  assert.equal(calls.filter((c) => c.method.startsWith("send")).length, 1);
+  assert.equal(JSON.parse(await realGet("vc:config")).online_action, undefined);
 });

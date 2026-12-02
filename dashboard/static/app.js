@@ -1472,7 +1472,7 @@ async function pageVideoCalls(main) {
   const [cfg, book] = await Promise.all([api("/api/videocall"), api("/api/videocall/bookings")]);
   const t = book.totals || {};
   const online = h("button", { class: "switch", role: "switch", "aria-checked": String(!!cfg.online), "aria-label": "Online now",
-    onclick: async () => { if (await act(() => api("/api/videocall", { method: "PUT", body: { ...cfg, online: !cfg.online } }), cfg.online ? "Offline" : "Online now")) route(); } });
+    onclick: async () => { if (await act(() => api("/api/videocall", { method: "PUT", body: { ...cfg, online: !cfg.online, online_action: "set" } }), cfg.online ? "Offline" : "Online now")) route(); } });
   const channel = h("input", { type: "checkbox", checked: !!cfg.promo.channel_enabled });
   const group = h("input", { type: "checkbox", checked: !!cfg.promo.group_enabled });
   const vip = h("input", { type: "checkbox", checked: !!cfg.promo.vip_enabled });
@@ -1485,7 +1485,6 @@ async function pageVideoCalls(main) {
   const max = h("input", { type: "number", min: 1, max: 1440, value: cfg.max_minutes, required: true });
   const rate = h("input", { type: "number", min: 1, value: cfg.other_stars_per_minute, required: true });
   const saveBody = () => ({
-    online: !!cfg.online,
     bot_username: username.value.trim(),
     min_minutes: min.value, max_minutes: max.value, other_stars_per_minute: rate.value,
     presets_text: presets.value,
