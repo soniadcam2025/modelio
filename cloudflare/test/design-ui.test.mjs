@@ -204,6 +204,9 @@ test("phone theme tokens sit under the 820px layout and the Claude desktop shell
   assert.match(phone, /\.shell-phone \.kpi \.v\{[^}]*font-size:24px/);
   assert.match(phone, /\.shell-phone \.btn,.login-phone \.btn\{[^}]*min-height:44px/);
   assert.match(phone, /\.media-phone/);
+  assert.match(phone, /\.media-phone \.media-tile\{[^}]*overflow:visible/);
+  assert.match(phone, /\.shell-phone \.banner:not\(\.b-warn\):not\(\.b-bad\):not\(\.b-info\):not\(\.b-gold\):not\(\.b-ok\):not\(\.warn\):not\(\.bad\)/);
+  assert.match(designJs, /function clampMenu/);
   assert.match(phone, /\.type-chips/);
   assert.match(phone, /\.folder-chip/);
   assert.equal(desktop.includes(".media-phone"), false);

@@ -802,6 +802,9 @@ select option{background:var(--ph-bg);color:var(--ph-text)}
 .shell-phone .list li{padding:8px 12px;border-bottom-color:var(--ph-sep);font-size:14px}
 .shell-phone .well{background:var(--ph-field);border:0;box-shadow:inset 0 0 0 1px var(--ph-edge)}
 .shell-phone .banner,.login-phone .banner{border:0;border-radius:14px;background:var(--ph-warn-bg);box-shadow:inset 0 0 0 1px var(--ph-warn-line);color:var(--ph-text)}
+/* The plain-banner rule above the phone block lists seven :not() classes, so it beats .shell-phone .banner. Repeat that list here so Light text stays dark on the phone. */
+.shell-phone .banner:not(.b-warn):not(.b-bad):not(.b-info):not(.b-gold):not(.b-ok):not(.warn):not(.bad),
+.login-phone .banner:not(.b-warn):not(.b-bad):not(.b-info):not(.b-gold):not(.b-ok):not(.warn):not(.bad){border:0;border-radius:14px;background:var(--ph-warn-bg);box-shadow:inset 0 0 0 1px var(--ph-warn-line);color:var(--ph-text)}
 .shell-phone .banner.warn,.shell-phone .banner.bad,.login-phone .banner{color:var(--ph-text)}
 .shell-phone .chip{background:var(--ph-field);color:var(--ph-text2);border-color:transparent;box-shadow:inset 0 0 0 1px var(--ph-edge)}
 .shell-phone .chip.good{color:var(--ph-good)}.shell-phone .chip.bad{color:var(--ph-bad)}
@@ -855,7 +858,12 @@ html[data-mode="light"] .type-chip.on{background:#fff;color:var(--ph-text)}
 .folder-chip svg{width:14px;height:14px;flex:none}
 .media-phone .card.media-stage{padding:8px;display:flex;flex-direction:column;gap:8px;border-radius:20px}
 .media-phone .media-grid.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.media-phone .media-tile{padding:0;border:0;background:transparent;box-shadow:none;border-radius:12px;overflow:hidden}
+.media-phone .media-tile{padding:0;border:0;background:transparent;box-shadow:none;border-radius:12px;overflow:visible}
+.media-phone .media-tile.menu-open{z-index:6}
+.media-phone .media-tile .thumb{overflow:hidden}
+.media-phone .menu-list{background:var(--ph-bg);color:var(--ph-text);border:1px solid var(--ph-edge);box-shadow:var(--ph-drop)}
+.media-phone .menu-list button{color:var(--ph-text)}
+.media-phone .menu-list button.danger,.media-phone .menu-list button.btn-danger{color:var(--ph-bad)}
 .media-phone .media-tile .thumb{position:relative;aspect-ratio:1;height:auto;border-radius:12px}
 .media-phone .media-grid.grid .media-tile .meta{display:none}
 .media-phone .media-grid.grid .kind-badge{position:absolute;left:6px;bottom:6px;z-index:1;padding:3px 7px;border-radius:8px;background:rgba(20,12,16,.55);color:#fff;font:600 10px/1.2 var(--ph-font)}

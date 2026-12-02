@@ -1630,6 +1630,25 @@ function lightbox(m) {
 }
 
 // Three-dot menu (one open at a time; closes on outside click or Escape).
+// The list is anchored to the button. On a narrow tile that puts it past the screen edge, shift it back in.
+function clampMenu(list) {
+  list.style.left = "";
+  list.style.right = "";
+  const parent = list.offsetParent;
+  if (!parent) return;
+  const margin = 8;
+  const parentBox = parent.getBoundingClientRect();
+  const rect = list.getBoundingClientRect();
+  const minLeft = margin;
+  const maxRight = window.innerWidth - margin;
+  let left = rect.left;
+  if (left < minLeft) left = minLeft;
+  if (left + rect.width > maxRight) left = Math.max(minLeft, maxRight - rect.width);
+  if (Math.abs(left - rect.left) > 0.5) {
+    list.style.right = "auto";
+    list.style.left = `${Math.round(left - parentBox.left)}px`;
+  }
+}
 function menu(items) {
   const list = h("div", { class: "menu-list", role: "menu", hidden: true }, items.filter(Boolean).map(([label, fn, cls]) =>
     h("button", { type: "button", role: "menuitem", class: cls || "", onclick: (e) => { e.stopPropagation(); list.hidden = true; fn(); } }, label)));
@@ -1638,7 +1657,10 @@ function menu(items) {
     document.querySelectorAll(".menu-list").forEach((l) => { if (l !== list) l.hidden = true; });
     document.querySelectorAll(".menu-open").forEach((t) => t.classList.remove("menu-open"));
     list.hidden = !list.hidden;
-    if (!list.hidden) btn.closest(".media-tile")?.classList.add("menu-open"); // above the neighbouring cards
+    if (!list.hidden) {
+      btn.closest(".media-tile")?.classList.add("menu-open"); // above the neighbouring cards
+      clampMenu(list);
+    }
   } }, "⋯");
   return h("div", { class: "menu" }, btn, list);
 }
