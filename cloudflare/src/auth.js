@@ -32,7 +32,7 @@ async function pbkdf2(password, salt, iterations) {
 }
 
 export async function hashPassword(password, iterations = MAX_PBKDF2_ITERATIONS) {
-  if (password.length < 12) throw new Error("Use a password of at least 12 characters");
+  if (password.length < 6) throw new Error("Use a password of at least 6 characters");
   const salt = crypto.getRandomValues(new Uint8Array(16));
   return `pbkdf2_sha256:${iterations}:${b64(salt)}:${b64(await pbkdf2(password, salt, iterations))}`;
 }

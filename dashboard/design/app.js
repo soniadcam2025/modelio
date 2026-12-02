@@ -2105,8 +2105,8 @@ function passwordInput(label, autocomplete) {
     const show = input.type === "password"; input.type = show ? "text" : "password"; toggle.textContent = show ? "Hide" : "Show"; } }, "Show");
   return { input, node: h("label", { class: "field" }, label, h("div", { class: "pw-row" }, input, toggle)) };
 }
-const strengthHint = (pw) => !pw ? "" : pw.length < 12 ? "Too short: at least 12 characters"
-  : (pw.length < 16 && [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length < 3) ? "Mix at least three of: lowercase, uppercase, numbers, symbols (or 16+ characters)" : "Strong enough";
+const strengthHint = (pw) => !pw ? "" : pw.length < 6 ? "Too short: at least 6 characters"
+  : (/^(.)\1+$/.test(pw) || /^(password|qwerty|123456)/i.test(pw)) ? "This password is too easy to guess" : "Letters and numbers are fine";
 
 async function pageAccount(main) {
   const a = await api("/api/account");
@@ -2158,7 +2158,7 @@ async function pageAccount(main) {
       row("Other sessions last signed out", a.sessions_reset_at ? when(a.sessions_reset_at) : "never"),
       a.note ? h("p", { class: "small muted" }, a.note) : null),
     h("div", { class: "grid two" },
-      h("section", { class: "card" }, h("h2", {}, "Change password"), h("p", { class: "small muted" }, "At least 12 characters mixing letters, numbers and symbols, or 16+ characters. Other sessions are signed out afterwards."), pwForm),
+      h("section", { class: "card" }, h("h2", {}, "Change password"), h("p", { class: "small muted" }, "At least 6 characters. Letters and numbers are fine. Other sessions are signed out afterwards."), pwForm),
       emailForm ? h("section", { class: "card" }, h("h2", {}, "Change email"),
         h("p", { class: "small muted" }, "Supabase emails a confirmation link to the new address. Nothing changes until you click it, so you can't be locked out by a typo, and your account (same user, same admin rights) is kept."),
         a.email_is_placeholder ? h("div", { class: "banner warn" },

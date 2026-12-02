@@ -14,10 +14,8 @@ export const SESSIONS_AFTER_KEY = "auth:sessions_after";
 
 export function passwordProblem(pw, { email = "", current = "" } = {}) {
   const p = String(pw || "");
-  if (p.length < 12) return "Use at least 12 characters";
+  if (p.length < 6) return "Use at least 6 characters";
   if (p.length > 200) return "Use at most 200 characters";
-  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(p)).length;
-  if (p.length < 16 && classes < 3) return "Mix at least three of: lowercase, uppercase, numbers, symbols (or use 16+ characters)";
   if (/^(.)\1+$/.test(p) || /^(password|qwerty|123456)/i.test(p)) return "This password is too easy to guess";
   const local = String(email).split("@")[0].toLowerCase();
   if (local.length >= 4 && p.toLowerCase().includes(local)) return "Don't include your email name in the password";

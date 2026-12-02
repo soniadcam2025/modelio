@@ -20,10 +20,15 @@ const req = async (e, path, method = "GET", s, body) => {
 const login = async (e, body) => { const r = await req(e, "/api/login", "POST", null, body); return r.status === 200 ? { cookie: r.cookie, csrf: r.body.csrf } : null; };
 
 test("password strength rules", () => {
-  assert.ok(passwordProblem("short1A!"));
+  assert.equal(passwordProblem("short1A!"), null);
+  assert.match(passwordProblem("abc12"), /at least 6/);
+  assert.equal(passwordProblem("abc123"), null);
+  assert.match(passwordProblem("123456"), /too easy/);
+  assert.match(passwordProblem("aaaaaa"), /too easy/);
   assert.equal(passwordProblem("alllowercaseonlyx"), null);
   assert.ok(passwordProblem("Abcdefgh1234", { current: "Abcdefgh1234" }));
   assert.ok(passwordProblem("Shakhira-2026!x", { email: "shakhira@example.com" }));
+  assert.match(passwordProblem("x".repeat(201)), /200/);
   assert.equal(passwordProblem(NEW), null);
 });
 
