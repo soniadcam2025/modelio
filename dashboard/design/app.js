@@ -213,7 +213,7 @@ const field = (label, input, hint) => h("label", { class: "field" }, label, inpu
 
 // Pages by route id. Old ids (content, media, bots, tg-*…) keep working as links.
 const PAGES = [
-  ["overview", "Overview", pageOverview],
+  ["overview", "Overview", pageHome],
   ["tg-create", "Create post", pageCreatePost],
   ["content", "Scheduled posts", pageContent],
   ["calendar", "Calendar", pageCalendar],
@@ -288,13 +288,6 @@ function syncThemeControls() {
       b.setAttribute("aria-checked", String(on));
     });
   }
-}
-function cycleTheme() {
-  const next = { light: "dark", dark: "system", system: "light" }[document.documentElement.dataset.theme] || "system";
-  applyTheme(next, true);
-}
-function themeButton() {
-  return h("button", { type: "button", class: "circle glass theme-btn", "aria-label": `Theme: ${document.documentElement.dataset.theme || "system"}. Tap to change`, onclick: cycleTheme }, icon(themeIconName()));
 }
 function ambients() {
   return h("div", { class: "amb", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"));
@@ -388,6 +381,17 @@ const ICONS = {
   search: "M11 19a8 8 0 1 1 0-16a8 8 0 0 1 0 16zM21 21l-4.3-4.3",
   upload: "M12 16V4M8 8l4-4 4 4M4 20h16",
   folder: "M3 7h5l2 2h11v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  menu: "M4 7h16M4 12h16M4 17h16",
+  person: "M12 12a4 4 0 1 0 0-8a4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  send: "M22 2L11 13M22 2l-7 20-4-9-9-4z",
+  bars: "M5 20v-5M10 20v-9M15 20V7M20 20V4",
+  users: "M9 11a4 4 0 1 0 0-8a4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 7.5M18 14a6 6 0 0 1 4 7",
+  heart: "M12 21s-7-4.4-9.5-9A5.5 5.5 0 0 1 12 6a5.5 5.5 0 0 1 9.5 6c-2.5 4.6-9.5 9-9.5 9z",
+  stack: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3s-3.6 3-8 3s-8-1.3-8-3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
+  lock: "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4",
+  bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0",
+  finger: "M12 11v3a8 8 0 0 1-1.5 4.6M8.5 8.6A4 4 0 0 1 16 11v1M17.8 16a13 13 0 0 0 .2-2M5 15.5A10 10 0 0 0 6 11a6 6 0 0 1 9.5-4.9M14 21c.6-1.1 1-2.3 1.2-3.5",
+  download: "M12 4v12M8 12l4 4 4-4M4 20h16",
 };
 function icon(name) {
   const svg = s("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
@@ -420,7 +424,10 @@ function paintClock() {
   const now = new Date();
   const h24 = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
   const h12 = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).format(now);
-  document.querySelectorAll("[data-clock]").forEach((el) => { el.textContent = el.dataset.clock === "12" ? `${h12} IST` : h24; });
+  const day = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "numeric", month: "short" }).format(now).toUpperCase();
+  document.querySelectorAll("[data-clock]").forEach((el) => {
+    el.textContent = el.dataset.clock === "12" ? `${h12} IST` : el.dataset.clock === "date" ? `${day} · ${h24} IST` : h24;
+  });
 }
 function startClock() {
   paintClock();
@@ -587,9 +594,9 @@ function renderShell(active) {
       ambients(),
       h("div", { class: "phone-scroll" },
         h("header", { class: "phone-top" },
-          h("div", { class: "titlebar" },
+          active === "overview" ? homeHeader() : h("div", { class: "titlebar" },
             h("h1", { class: "large" }, title),
-            h("div", { class: "title-actions" }, active === "overview" ? themeButton() : null))),
+            h("div", { class: "title-actions" }))),
         main),
       phoneTabbar(active)));
   } else {
@@ -623,7 +630,9 @@ async function route() {
   if (id === "menu") {
     if (!isPhone()) { location.hash = "#overview"; return; }
     const main = renderShell("menu");
-    put(main, h("p", { class: "sub" }, "Everything in Shakhira Admin, one tap away."), phoneMenuBody());
+    const phoneSlot = h("div", { class: "pwa-slot" });
+    put(main, h("p", { class: "sub" }, "Everything in Shakhira Admin, one tap away."), phoneMenuBody(), phoneSlot);
+    loadPhoneExtras().then((m) => m?.renderSettings(phoneSlot));
     refreshNavMeta();
     paintClock();
     return;
@@ -636,6 +645,86 @@ async function route() {
 
 const head = (title, sub, ...actions) => h("div", { class: "page-head" },
   h("div", {}, h("h1", { class: "sr", "aria-hidden": "true" }, title), sub ? h("p", { class: "muted" }, sub) : null), h("div", { class: "row" }, actions));
+
+// ---------- phone home: Model (default) | Telegram ----------
+// Model figures are DEMO DATA. There is no model-stats API, so nothing here is fetched or stored; replace these
+// constants only when a real endpoint exists. The Telegram view is the existing phone Overview (pageOverview).
+const MODEL_DEMO = Object.freeze({ name: "Maya", target: 60000, done: 42000, performance: 92, followers: 8420, favorites: 320 });
+const HOME_VIEWS = [["model", "Model", "person"], ["telegram", "Telegram", "send"]];
+
+function homeHeader() {
+  return h("div", { class: "home-head" },
+    h("h1", { class: "ph-sr" }, "Overview"),
+    h("a", { class: "home-brand", href: "#overview", "aria-label": "Shakhira Admin, Overview" },
+      h("span", { class: "home-logo", "aria-hidden": "true" }, h("span", { class: "mark-letter" }, "S")),
+      h("span", { class: "home-name" }, h("b", {}, "SHAKHIRA"), h("span", {}, "ADMIN"))),
+    h("a", { class: "chip-btn menu-pill", href: "#menu" }, icon("menu"), "Menu"));
+}
+
+function glanceTile(name, label, value) {
+  return h("div", { class: "card glance-tile" }, icon(name), h("span", { class: "glance-lab" }, label), h("span", { class: "glance-v" }, value));
+}
+
+function modelHome() {
+  const d = MODEL_DEMO;
+  const pct = Math.round((d.done / d.target) * 100);
+  const step = Math.min(100, Math.max(0, Math.round(pct / 5) * 5));
+  return [
+    h("span", { class: "demo-badge" }, "Demo data"),
+    h("section", { class: "card tgt-card", "aria-labelledby": "tgt-h" },
+      h("p", { class: "eyebrow", id: "tgt-h" }, "Monthly target"),
+      h("div", { class: "tgt-row" },
+        h("p", {}, h("span", { class: "numgrad" }, num(d.done)), h("span", { class: "tgt-of" }, ` / ${num(d.target)} tokens`)),
+        h("b", { class: "tgt-pct" }, `${pct}%`)),
+      h("div", { class: "hbar tgt-bar", role: "progressbar", "aria-label": "Monthly target", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) },
+        h("i", { class: `w-${step}` })),
+      h("p", { class: "tgt-rem" }, icon("stack"), `${num(d.target - d.done)} remaining`)),
+    h("h2", { class: "home-sec" }, "At a glance"),
+    h("div", { class: "glance" },
+      glanceTile("bars", "Performance score", h("span", {}, String(d.performance), h("small", {}, "/100"))),
+      glanceTile("users", "Followers", num(d.followers)),
+      glanceTile("heart", "Favorites", num(d.favorites))),
+  ];
+}
+
+async function pageHome(main) {
+  if (!isPhone()) return pageOverview(main);
+  const boxes = {
+    model: h("div", { class: "home-body", id: "home-model", role: "tabpanel", "aria-labelledby": "home-tab-model" }, modelHome()),
+    telegram: h("div", { class: "home-body", id: "home-telegram", role: "tabpanel", "aria-labelledby": "home-tab-telegram" }),
+  };
+  let telegramLoaded = false;
+  const seg = h("div", { class: "seg home-seg", "data-n": "2", role: "tablist", "aria-label": "Home view" },
+    HOME_VIEWS.map(([id, label, name]) => h("button", { type: "button", class: "seg-btn", role: "tab", id: `home-tab-${id}`, "data-view": id,
+      "aria-controls": `home-${id}`, onclick: () => show(id) }, icon(name), label)));
+  seg.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const next = state.homeView === "telegram" ? "model" : "telegram";
+    show(next).then(() => seg.querySelector(`[data-view="${next}"]`)?.focus());
+  });
+  async function show(view) {
+    state.homeView = view;
+    seg.querySelectorAll("button").forEach((b) => {
+      const on = b.dataset.view === view;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+    boxes.model.hidden = view !== "model";
+    boxes.telegram.hidden = view !== "telegram";
+    if (view === "telegram" && !telegramLoaded) {
+      telegramLoaded = true;
+      put(boxes.telegram, h("p", { class: "muted" }, "Loading…"));
+      try { await pageOverview(boxes.telegram); } catch (e) { telegramLoaded = false; put(boxes.telegram, h("div", { class: "banner bad" }, e.message)); }
+    }
+  }
+  put(main,
+    h("p", { class: "home-date", "data-clock": "date" }),
+    h("h2", { class: "home-greet" }, `${greetingWord()}, `, h("em", {}, `${MODEL_DEMO.name}.`)),
+    seg, boxes.model, boxes.telegram);
+  paintClock();
+  await show(state.homeView === "telegram" ? "telegram" : "model");
+}
 
 async function pageOverview(main) {
   navMetaAt = Date.now();
@@ -1321,9 +1410,27 @@ applyTheme(readTheme());
 const themeQuery = matchMedia("(prefers-color-scheme: dark)");
 themeQuery.addEventListener("change", () => { if (document.documentElement.dataset.theme === "system") applyTheme("system"); });
 const phoneQuery = matchMedia(PHONE_QUERY);
-phoneQuery.addEventListener("change", () => { if (state.user) route(); else renderLogin(); });
+phoneQuery.addEventListener("change", () => { if (isPhone()) loadPhoneExtras().then((m) => m?.start({ lockNow: false })); if (state.user) route(); else renderLogin(); });
 window.addEventListener("hashchange", route);
-route();
+
+// Phone-only extras live in pwa.js so the desktop shell loads nothing new. If it fails to load, the app still works.
+let phoneExtras = null;
+function loadPhoneExtras() {
+  if (!phoneExtras) {
+    phoneExtras = import("./pwa.js")
+      .then((m) => { m.init({ h, put, icon, toast, api, field, onSession: (r) => { state.csrf = r.csrf; state.user = r.user; } }); return m; })
+      .catch(() => null);
+  }
+  return phoneExtras;
+}
+async function startApp() {
+  if (isPhone()) {
+    const m = await loadPhoneExtras();
+    if (m) await m.start({ lockNow: true }); // resolves after the app lock (if turned on) is passed
+  }
+  route();
+}
+startApp();
 
 // ---------- Bots & integrations ----------
 // Saved credentials are encrypted on the server and only ever come back masked. Every credential change asks for

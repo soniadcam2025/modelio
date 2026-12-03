@@ -2,6 +2,7 @@
 // Legacy files stay on every host except tg.lovcamx.online, which gets the Claude design UI.
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 
 const TYPES = {
   html: "text/html; charset=utf-8",
@@ -10,7 +11,13 @@ const TYPES = {
   txt: "text/plain; charset=utf-8",
   woff2: "font/woff2",
   woff: "font/woff",
+  png: "image/png",
+  webmanifest: "application/manifest+json; charset=utf-8",
 };
+const BINARY = new Set(["woff2", "woff", "png"]);
+// Design files served from the site root instead of /static/design: the service worker must sit at "/" to control
+// the whole app, and the manifest is linked from there.
+const DESIGN_ROOT_FILES = new Set(["/sw.js", "/manifest.webmanifest"]);
 
 function textAsset(body, type) { return { type, body }; }
 
@@ -23,7 +30,7 @@ function walk(dir, urlBase, into) {
       const ext = name.slice(name.lastIndexOf(".") + 1);
       const type = TYPES[ext];
       if (!type) continue;
-      if (ext === "woff2" || ext === "woff") into[url] = { type, encoding: "base64", body: readFileSync(abs).toString("base64") };
+      if (BINARY.has(ext)) into[url] = { type, encoding: "base64", body: readFileSync(abs).toString("base64") };
       else into[url] = textAsset(readFileSync(abs, "utf8"), type);
     }
   }
@@ -40,7 +47,15 @@ walk("../dashboard/design", "", designRaw);
 const design = {};
 for (const [path, file] of Object.entries(designRaw)) {
   if (path === "/index.html") design["/"] = file;
+  else if (DESIGN_ROOT_FILES.has(path)) design[path] = file;
   else design["/static/design" + path] = file;
+}
+// Stamp the service worker with a hash of every other design file, so each deploy that changes the UI gets a new
+// sw.js, a fresh cache and the old cache deleted.
+if (design["/sw.js"]) {
+  const hash = createHash("sha256");
+  for (const key of Object.keys(design).sort()) if (key !== "/sw.js") hash.update(key).update(design[key].body);
+  design["/sw.js"] = { ...design["/sw.js"], body: design["/sw.js"].body.replaceAll("__SK_BUILD__", hash.digest("hex").slice(0, 16)) };
 }
 
 writeFileSync("src/assets.generated.js",

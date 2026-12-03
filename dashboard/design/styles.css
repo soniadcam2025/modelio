@@ -890,4 +890,62 @@ html[data-mode="light"] .type-chip.on{background:#fff;color:var(--ph-text)}
 .media-phone .media-grid.list .media-tile{padding:8px;overflow:visible}
 .media-phone .media-grid.list .media-tile .meta{display:grid}
 .media-phone .media-grid.list .kind-badge{position:static;background:transparent;color:var(--ph-text2);padding:0}
+
+/* phone home: Model (default) | Telegram. Approved design; tokens only, no new colours. */
+.home-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px}
+.home-brand{display:flex;align-items:center;gap:10px;min-height:44px;text-decoration:none}
+.home-brand:hover{text-decoration:none}
+.home-logo{width:40px;height:40px;border-radius:13px;flex:none;display:grid;place-items:center;background:var(--ph-glass);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1px 1px var(--ph-glass-hi),var(--ph-drop);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%)}
+.home-logo .mark-letter{font-family:Georgia,"Iowan Old Style","Times New Roman",serif;font-weight:600;font-size:23px;line-height:1;background:var(--ph-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.home-name b{display:block;font:700 16px/1.05 var(--ph-font);letter-spacing:.04em;color:var(--ph-accent)}
+.home-name span{display:block;font:700 10px/1.4 var(--ph-font);letter-spacing:.34em;color:var(--ph-text2)}
+.shell-phone a.chip-btn.menu-pill,.shell-phone a.chip-btn.menu-pill:hover{height:44px;padding:0 14px;color:var(--ph-text)}
+.chip-btn.menu-pill svg{width:18px;height:18px;color:var(--ph-text)}
+.home-date{font:700 11px/1.2 var(--ph-font);letter-spacing:.14em;color:var(--ph-text2);margin:6px 2px 0}
+.shell-phone .home-greet{font:700 22px/1.2 var(--ph-font);letter-spacing:-.02em;color:var(--ph-text);margin:0 2px}
+.home-greet em{font-style:normal;color:var(--ph-accent)}
+.shell-phone .seg.home-seg{grid-template-columns:repeat(2,1fr);margin-top:2px}
+.shell-phone .seg.home-seg button{height:40px;min-height:40px;gap:7px;font-size:14px}
+.shell-phone .seg.home-seg button svg{width:17px;height:17px}
+html[data-mode] .shell-phone .seg.home-seg button.on{background:var(--ph-grad);color:var(--ph-accent-ink);box-shadow:inset 0 1px 1px rgba(255,255,255,.45),0 8px 18px -10px var(--ph-accent)}
+.home-body{display:flex;flex-direction:column;gap:8px}
+.home-body[hidden]{display:none}
+.demo-badge{align-self:flex-start;display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:11px;font:700 11px/1 var(--ph-font);color:var(--ph-accent);box-shadow:inset 0 0 0 1px var(--ph-accent)}
+.shell-phone .tgt-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:6px}
+.shell-phone .tgt-row p{margin:0}
+.tgt-of{font:600 14px/1 var(--ph-font);color:var(--ph-text2)}
+.tgt-pct{font:700 16px/1 var(--ph-font);color:var(--ph-text)}
+.shell-phone .hbar.tgt-bar{height:8px;margin-top:10px;border-radius:99px;background:var(--ph-field);box-shadow:inset 0 1px 2px var(--ph-inner)}
+.shell-phone .hbar.tgt-bar>i{border-radius:99px;background:var(--ph-grad)}
+.shell-phone .tgt-rem{display:flex;align-items:center;gap:7px;margin:10px 0 0;font:600 13px/1.2 var(--ph-font);color:var(--ph-accent)}
+.tgt-rem svg{width:16px;height:16px}
+.shell-phone .home-sec{font:700 17px/1.2 var(--ph-font);letter-spacing:-.01em;color:var(--ph-text);margin:6px 2px 0}
+.glance{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.shell-phone .glance-tile{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:14px 6px 12px}
+.glance-tile svg{width:24px;height:24px;color:var(--ph-accent)}
+.glance-lab{display:flex;align-items:center;min-height:25px;font:800 9.5px/1.3 var(--ph-font);letter-spacing:.12em;text-transform:uppercase;color:var(--ph-text2)}
+.glance-v{font:700 24px/1 var(--ph-font);letter-spacing:-.025em;color:var(--ph-text)}
+.glance-v small{font:600 13px/1 var(--ph-font);color:var(--ph-text2)}
+
+/* app lock (pwa.js). The overlay hides #app until passed. */
+.lock-screen{position:fixed;inset:0;z-index:80;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:calc(24px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));background:var(--ph-bg);color:var(--ph-text);font-family:var(--ph-font);text-align:center;overflow:auto;animation:fade .2s ease both}
+.lock-screen .amb{position:absolute}
+.lock-card{position:relative;z-index:1;width:min(360px,100%);display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:24px;background:var(--ph-glass);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1px 1px var(--ph-glass-hi),var(--ph-drop);backdrop-filter:blur(30px) saturate(190%);-webkit-backdrop-filter:blur(30px) saturate(190%)}
+.home-logo.lock-logo{width:64px;height:64px;border-radius:20px;margin:0 auto 4px}
+.lock-logo .mark-letter{font-size:34px}
+.lock-title{font:700 22px/1.2 var(--ph-font);letter-spacing:-.02em;margin:0}
+.lock-sub{font:500 13px/1.4 var(--ph-font);color:var(--ph-text2);margin:0}
+.lock-pin{text-align:center;letter-spacing:.45em;font-size:22px}
+.lock-msg{min-height:18px;font:600 13px/1.3 var(--ph-font);color:var(--ph-bad);margin:0}
+.lock-msg:empty{min-height:0}
+.lock-screen .btn{width:100%}
+.lock-screen .btn svg{width:18px;height:18px}
+.lock-screen form{display:flex;flex-direction:column;gap:8px;text-align:left}
+.lock-screen .lock-link{min-height:44px;background:none;border:0;color:var(--ph-accent);font:600 14px/1 var(--ph-font);cursor:pointer}
+.lock-screen .lock-link.bad{color:var(--ph-bad)}
+/* More → This phone (pwa.js) */
+.pwa-note{font:400 12.5px/1.4 var(--ph-font);color:var(--ph-text2);margin:0;padding:0 12px 10px}
+.pwa-form{display:flex;flex-direction:column;gap:8px;padding:4px 12px 12px}
+.pwa-actions{display:flex;flex-wrap:wrap;gap:8px;padding:0 12px 12px}
+.pwa-actions .btn{flex:1 1 auto}
 }

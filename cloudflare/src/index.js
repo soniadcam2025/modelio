@@ -675,6 +675,9 @@ function assetBody(file) {
   return bytes;
 }
 
+// Always revalidated: the shell, and the PWA files that decide which version a phone runs.
+const REVALIDATE = new Set(["/", "/sw.js", "/manifest.webmanifest"]);
+
 function serveBundled(request, assets) {
   const { pathname } = new URL(request.url);
   const key = Object.prototype.hasOwnProperty.call(assets, pathname) ? pathname
@@ -682,7 +685,7 @@ function serveBundled(request, assets) {
   const file = key ? assets[key] : null;
   if (!file || !["GET", "HEAD"].includes(request.method)) return new Response("Not found", { status: 404 });
   return new Response(request.method === "HEAD" ? null : assetBody(file), {
-    headers: { "content-type": file.type, "cache-control": key === "/" ? "no-cache" : "public, max-age=300" },
+    headers: { "content-type": file.type, "cache-control": REVALIDATE.has(key) ? "no-cache" : "public, max-age=300" },
   });
 }
 
