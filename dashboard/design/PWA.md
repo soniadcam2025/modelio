@@ -103,3 +103,9 @@ cd cloudflare && npm run build && node --test test/pwa.test.mjs test/design-ui.t
 
 The test "the legacy dashboard differs from main only in the password hint" needs full git history to diff
 against. In a shallow clone it fails before and after this change.
+
+## Phone splash
+
+Phones (max-width 820px) show `splash.js` + `splash.css` over the booting app (photo zoom-out, silver seal, red bar); desktop loads neither. Progress = photo bytes 45% + styles/fonts 15% + pwa.js 15% + first UI mounted 25%; it always finishes (8s cap).
+To swap the photo, replace `dashboard/design/icons/splash-model.png` (portrait, face upper-left) or change `SPLASH_PHOTO_URL` in `splash.js`; for a quick local try set localStorage `sk-splash-photo` to a `/path`, `data:image/` or `blob:` URL.
+Screenshot hook (localhost/127.0.0.1 only): `/?splash=hold&p=0.5` freezes the splash at 50% and never dismisses it.

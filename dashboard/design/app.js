@@ -1424,11 +1424,21 @@ function loadPhoneExtras() {
   return phoneExtras;
 }
 async function startApp() {
+  // Phone only: the splash overlays the app while it boots underneath. Any splash failure is ignored.
+  let splash = null;
   if (isPhone()) {
-    const m = await loadPhoneExtras();
-    if (m) await m.start({ lockNow: true }); // resolves after the app lock (if turned on) is passed
+    try { splash = (await import("./splash.js")).startSplash(); } catch { splash = null; }
   }
-  route();
+  try {
+    if (isPhone()) {
+      const m = await loadPhoneExtras();
+      try { splash?.set("pwa", 1); } catch { /* ignore */ }
+      if (m) await m.start({ lockNow: true }); // resolves after the app lock (if turned on) is passed
+    }
+  } finally {
+    route();
+    try { splash?.ready(); } catch { /* ignore */ }
+  }
 }
 startApp();
 

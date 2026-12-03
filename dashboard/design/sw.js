@@ -15,6 +15,9 @@ const PRECACHE = [
   "/static/design/styles.css",
   "/static/design/app.js",
   "/static/design/pwa.js",
+  "/static/design/splash.css",
+  "/static/design/splash.js",
+  "/static/design/icons/splash-model.png",
   "/manifest.webmanifest",
   "/static/design/icons/icon-192.png",
 ];
