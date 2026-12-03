@@ -62,6 +62,9 @@ AUTH_MODE = "supabase"
 #   VC_BOT_TOKEN         token of @ShakhiraVideoCallBot only (never the main bot token)
 #   VC_WEBHOOK_SECRET    random 16–256 characters; Telegram sends it as X-Telegram-Bot-Api-Secret-Token
 #   CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET  read-only media library (A3)
+#   RESEND_API_KEY       Resend sending-only key for admin mail from noreply@lovcamx.online (email-change confirmation,
+#                        forgot password, security notices, bot-error and new video-call alerts). Optional: without it
+#                        no email is sent and email change falls back to Supabase's own flow.
 
 # Smart Placement (free): runs the Worker near its database (Supabase, Mumbai) instead of near each visitor.
 [placement]

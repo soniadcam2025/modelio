@@ -11,7 +11,8 @@ import { FEATURES, JOIN_POLICIES, Ops, OpsError, TARGETS } from "./ops.js";
 import { queueManualAutoPost, readAutopost, runCycle, sendItem, sendQueuedItem } from "./scheduler.js";
 import { SendOnlyTelegram } from "./telegram.js";
 import { bookingSummary, handleVcHostJoin, handleVcHostJoinById, handleVcJoin, handleVcWebhook, listBookings, loadVcConfig, refundBooking, registerVcWebhook, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, vcClient } from "./videocall.js";
-import { AdminAccount, AuthCheckError, PASSWORD_HASH_KEY, SESSIONS_AFTER_KEY } from "./account.js";
+import { AdminAccount, AuthCheckError, LinkError, PASSWORD_HASH_KEY, SESSIONS_AFTER_KEY } from "./account.js";
+import { emailAlert, mailConfigured } from "./mail.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
 
@@ -168,6 +169,7 @@ function routes() {
     const n = (v) => (v ? Number(v) : null);
     return json({ ok: database.ok, environment: c.config.environment, automation: automationMode(c.env, c.config), auth: authMode(c.env),
       database, scheduler_last_seen: n(hb), backup_last: n(backup), member_sync_last: n(sync),
+      password_reset: authMode(c.env) === "supabase" && mailConfigured(c.env),
       backup_configured: !!c.env.BACKUP_DB, live_bot_linked: !!c.env.LIVE_DB }, database.ok ? 200 : 503);
   }, { auth: false });
   add("POST", "/api/login", async (c) => {
@@ -228,6 +230,27 @@ function routes() {
     return res;
   };
   add("GET", "/api/account", async (c) => json(await account(c).view()));
+  // Forgot password (no session). Same answer whether or not the email is the admin's; a wrong email counts as a
+  // failed sign-in for the rate limit. Only the existing admin can be reset: there is no sign-up.
+  add("POST", "/api/password/forgot", async (c) => {
+    const client = clientAddress(c.request);
+    if (await c.limiter.blocked(client)) return err("Too many attempts. Wait 15 minutes.", 429);
+    const b = await body(c.request);
+    const r = await account(c).requestPasswordReset(String(b.email ?? "").trim().toLowerCase().slice(0, 200), c.url.origin).catch((e) => {
+      console.warn("password_forgot_error", e instanceof Error ? e.message.slice(0, 120) : "error"); return { matched: true };
+    });
+    if (!r.matched) await c.limiter.failed(client);
+    return json({ ok: true, message: "If that is the admin email, a reset link is on its way. It expires in 1 hour." });
+  }, { auth: false });
+  add("POST", "/api/password/reset", async (c) => {
+    const client = clientAddress(c.request);
+    if (await c.limiter.blocked(client)) return err("Too many attempts. Wait 15 minutes.", 429);
+    const b = await body(c.request);
+    try { await account(c).resetPassword({ token: b.token, new_password: b.new_password, confirm_password: b.confirm_password }); }
+    catch (e) { if (e instanceof LinkError) await c.limiter.failed(client); throw e; }
+    await c.limiter.succeeded(client);
+    return json({ ok: true });
+  }, { auth: false });
   add("PUT", "/api/account/password", async (c) => {
     const b = await body(c.request);
     await sensitive(c, () => account(c).changePassword(b, c.actor));
@@ -601,9 +624,12 @@ export async function handleApi(request, env, now = () => Math.floor(Date.now() 
 }
 
 // Alerts go to ADMIN_CHAT_ID (an admin's own Telegram chat), at most one per key per hour; otherwise to the log.
-function makeAlert(tg, ops, config, now) {
-  return async (msg, key = "general") => {
+// Bot errors are also emailed to the admin's email (Resend, at most one per key per hour; skipped without
+// RESEND_API_KEY). Pass { email: false } for notices that aren't errors (e.g. join requests).
+function makeAlert(tg, ops, config, now, env = null) {
+  return async (msg, key = "general", { email = true } = {}) => {
     console.warn("ALERT", msg);
+    if (env && email) await emailAlert(env, ops, now, { key: `bot_error:${key}`, subject: "Bot error", lines: [String(msg).slice(0, 500), "Check the dashboard (Activity / Content) for details."] });
     if (!config.adminChatId || tg.simulating) return;
     const claim = await ops.run("INSERT INTO reminders_sent (key, sent_at) VALUES (?, ?) ON CONFLICT DO NOTHING", `alert:${key}:${Math.floor(now / 3600)}`, now);
     if (claim.meta.changes === 1) await tg.call("sendMessage", { chat_id: config.adminChatId, text: `⚠️ Shakhira: ${msg}` }).catch(() => {});
@@ -629,7 +655,7 @@ export async function runScheduled(env, now = Math.floor(Date.now() / 1000), fet
   if (env.BACKUP_DB && hhmm === config.backupAt) {
     // The backup gets its own run (no posting in the same minute) to stay inside the per-run request limit.
     try { return { mode, backup: await runBackup(ops, env.BACKUP_DB, now) }; }
-    catch (e) { await makeAlert(tg, ops, config, now)(`Daily backup failed: ${e.message}`, "backup"); return { mode, backup_error: e.message }; }
+    catch (e) { await makeAlert(tg, ops, config, now, env)(`Daily backup failed: ${e.message}`, "backup"); return { mode, backup_error: e.message }; }
   }
   const store = new BotStore(ops, rawEnv, { fetchImpl, botUsername: env.BOT_USERNAME });
   const bots = rawEnv.CREDENTIALS_KEY ? await ops.all("SELECT * FROM bots") : [];
@@ -638,7 +664,7 @@ export async function runScheduled(env, now = Math.floor(Date.now() / 1000), fet
     const token = await store.token(bot.id).catch(() => null);
     return token ? new SendOnlyTelegram({ token, previewChatId: config.previewChatId, requirePreview: config.requirePreview, fetchImpl }) : null;
   };
-  const summary = await runCycle(tg, ops, config, now, makeAlert(tg, ops, config, now), { liveDb: env.LIVE_DB || null, bots, tgForBot, bucket: env.MEDIA || null });
+  const summary = await runCycle(tg, ops, config, now, makeAlert(tg, ops, config, now, env), { liveDb: env.LIVE_DB || null, bots, tgForBot, bucket: env.MEDIA || null });
   summary.vc_promo = await sendDailyVcPromo(tg, ops, config, now, { send: !summary.paused });
   return { mode, summary, simulated: tg.simulated.length };
 }
@@ -656,6 +682,7 @@ export async function receiveForwardedUpdate(request, env, now = Math.floor(Date
     return json({ result: await handleUpdate(update, { ops, tg, config, now, alert: makeAlert(tg, ops, config, now) }) });
   } catch (e) {
     console.error("update error", e.message);
+    await emailAlert(env, ops, now, { key: "bot_error:update", subject: "Bot error", lines: ["The admin Worker failed to handle an update forwarded by the live bot (members are not affected).", `Error: ${String(e.message).slice(0, 200)}`] });
     return err("Temporary failure", 503); // the live bot ignores this; it never affects members
   }
 }
@@ -716,6 +743,44 @@ export async function receiveVcWebhook(request, env, now = Math.floor(Date.now()
   return handleVcWebhook({ request, env, ops, config: loadConfig(env), now });
 }
 
+// The link in the email-change confirmation. GET shows a button (so mail scanners that prefetch links change
+// nothing); the POST with the single-use token sets the new sign-in email.
+function simplePage(request, title, message, form = null) {
+  const e = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const css = isDesignHost(new URL(request.url).hostname) ? "/static/design/styles.css" : "/static/styles.css";
+  const action = form ? `<form method="post" action="/account/confirm-email"><input type="hidden" name="token" value="${e(form.token)}"><button type="submit" class="btn btn-gold primary">${e(form.label)}</button></form>` : `<p><a href="/">Go to sign-in</a></p>`;
+  return new Response(`<!doctype html>
+<html lang="en" data-theme="dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>${e(title)}</title><link rel="stylesheet" href="${css}"></head>
+<body class="join-body"><main class="card join-card"><h1>${e(title)}</h1><p class="join-msg">${e(message)}</p>${action}</main></body>
+</html>`, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+}
+
+export async function receiveEmailConfirm(request, env, now = Math.floor(Date.now() / 1000)) {
+  let db;
+  try { db = getDB(env); } catch (e) { return err("Dashboard is not configured: " + e.message, 503); }
+  const ops = new Ops(db, () => now);
+  if (request.method === "GET") {
+    const token = new URL(request.url).searchParams.get("token") || "";
+    if (!/^[a-f0-9]{64}$/.test(token)) return simplePage(request, "Link not valid", "This confirmation link is invalid. Request the change again from Admin account.");
+    return simplePage(request, "Confirm new email", "Press the button to make this address your admin sign-in email. Your password stays the same.", { token, label: "Confirm new email" });
+  }
+  const limiter = new LoginLimiter(db, () => now);
+  const client = clientAddress(request);
+  if (await limiter.blocked(client)) return simplePage(request, "Too many attempts", "Wait 15 minutes and open the link again.");
+  const form = await request.formData().catch(() => null);
+  try {
+    const r = await new AdminAccount(env, ops, authMode(env)).confirmEmailChange(String(form?.get("token") || ""));
+    return simplePage(request, "Email confirmed", `Your admin sign-in email is now ${r.email}. Sign in with it and your current password.`);
+  } catch (e) {
+    if (e instanceof LinkError) await limiter.failed(client);
+    if (e instanceof OpsError) return simplePage(request, "Couldn't confirm", e.message);
+    console.error("email confirm error", e instanceof Error ? e.message.slice(0, 120) : "error");
+    return simplePage(request, "Couldn't confirm", "Something went wrong. Try the link again in a few minutes.");
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -725,6 +790,7 @@ export default {
     if (join && request.method === "GET") return withHeaders(await receiveVcJoin(request, env, join[1]), false);
     const host = url.pathname.match(/^\/vc\/host\/([a-z0-9]{32})$/);
     if (host && request.method === "GET") return withHeaders(await receiveVcHost(request, env, host[1]), false);
+    if (url.pathname === "/account/confirm-email" && ["GET", "POST"].includes(request.method)) return withHeaders(await receiveEmailConfirm(request, env), false);
     const isApi = url.pathname.startsWith("/api/");
     const response = isApi ? await handleApi(request, env) : await serveStatic(request, env);
     return withHeaders(response, isApi);
@@ -736,6 +802,10 @@ export default {
         .then(async (r) => console.log("cycle via backend", r.status, (await r.text()).slice(0, 300))));
       return;
     }
-    ctx.waitUntil(runScheduled(env).then((r) => console.log("cycle", JSON.stringify(r))));
+    ctx.waitUntil(runScheduled(env).then((r) => console.log("cycle", JSON.stringify(r))).catch(async (e) => {
+      console.error("cycle failed", e instanceof Error ? e.message : "error");
+      const now = Math.floor(Date.now() / 1000);
+      try { await emailAlert(env, new Ops(getDB(env), () => now), now, { key: "bot_error:cycle", subject: "Bot error", lines: ["The scheduled bot cycle failed (posts, auto-posts and syncs may be delayed).", `Error: ${String(e?.message || e).slice(0, 200)}`] }); } catch { /* logged above */ }
+    }));
   },
 };

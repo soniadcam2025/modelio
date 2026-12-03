@@ -5,6 +5,7 @@
 // worker-gated join link for that booking, not a Telegram user link and not a raw Jitsi URL.
 
 import { constantTimeEqual } from "./auth.js";
+import { emailAlert } from "./mail.js";
 import { OpsError } from "./ops.js";
 import { loadForTelegram, mediaKind } from "./r2media.js";
 import { dueSlots, targetChat } from "./scheduler.js";
@@ -535,7 +536,7 @@ async function claimSlot(ops, chargeId, minutes, now) {
   throw new Error("No open video-call slot");
 }
 
-async function onPaid(tg, ops, config, cfg, msg, now, makeRoom, joinOrigin) {
+async function onPaid(tg, ops, config, cfg, msg, now, makeRoom, joinOrigin, notify = async () => {}) {
   const pay = msg.successful_payment;
   const from = msg.from || {};
   const chatId = msg.chat.id;
@@ -556,6 +557,8 @@ async function onPaid(tg, ops, config, cfg, msg, now, makeRoom, joinOrigin) {
         if (config.adminChatId && (!config.requirePreview || String(config.adminChatId) === String(config.previewChatId))) {
           await tg.call("sendMessage", { chat_id: config.adminChatId, text: `Video call payment needs review\nUser id: ${from.id}\nStars: ${pay.total_amount}` });
         }
+        await notify({ key: `vc_review:${review.id}`, subject: "Video call payment needs review",
+          lines: ["A video call payment doesn't match a current price, so no slot was booked. Review it in the dashboard (Video calls).", `User id: ${from.id}`, `Stars: ${pay.total_amount}`] });
         await ops.run("UPDATE vc_bookings SET admin_notified = 1 WHERE id = ?", review.id);
       }
     }
@@ -590,6 +593,7 @@ async function onPaid(tg, ops, config, cfg, msg, now, makeRoom, joinOrigin) {
     if (config.adminChatId && (!config.requirePreview || String(config.adminChatId) === String(config.previewChatId))) {
       await tg.call("sendMessage", { chat_id: config.adminChatId, text: adminText(row), reply_markup: adminMarkup(origin, row.host_token) });
     }
+    await notify({ key: `vc_booking:${row.id}`, subject: "New video call booked", lines: adminText(row).split("\n").slice(1).concat(["Open the dashboard (Video calls) to join or manage it."]) });
     await ops.run("UPDATE vc_bookings SET admin_notified = 1 WHERE id = ?", row.id);
   }
   return { status: "paid", id: row.id, slot_start: Number(row.slot_start), lock_end: Number(row.lock_end) };
@@ -637,7 +641,7 @@ export async function handleVcUpdate(update, ctx) {
   const msg = update.message;
   if (!msg || msg.chat?.type !== "private") return { kind: "ignored" };
   if (!chatAllowed(config, msg.from?.id)) return { kind: "ignored" };
-  if (msg.successful_payment) return onPaid(tg, ops, config, cfg, msg, now, makeRoom, ctx.joinOrigin);
+  if (msg.successful_payment) return onPaid(tg, ops, config, cfg, msg, now, makeRoom, ctx.joinOrigin, ctx.notify);
 
   if (!cfg.online) {
     await tg.call("sendMessage", { chat_id: msg.chat.id, text: OFFLINE_TEXT });
@@ -1008,10 +1012,14 @@ export async function handleVcWebhook({ request, env, ops, config, now, fetchImp
   try { update = JSON.parse(text); } catch { return err("Invalid JSON", 400); }
   const tg = vcClient(env, fetchImpl);
   try {
-    await handleVcUpdate(update, { ops, tg, config, now, joinOrigin: new URL(request.url).origin });
+    // New bookings are also emailed to the admin (Resend; skipped without RESEND_API_KEY, never blocks the booking).
+    const notify = (alert) => emailAlert(env, ops, now, alert, fetchImpl);
+    await handleVcUpdate(update, { ops, tg, config, now, joinOrigin: new URL(request.url).origin, notify });
     return json({ ok: true });
   } catch (e) {
     console.error("vc webhook", e instanceof Error ? e.message : "error");
+    await emailAlert(env, ops, now, { key: "vc_bot_error", subject: "Video call bot error",
+      lines: ["The video-call bot failed to handle a Telegram update. Telegram will retry it.", `Error: ${String(e instanceof Error ? e.message : "error").slice(0, 200)}`] }, fetchImpl);
     return err("Temporary failure", 500);
   }
 }

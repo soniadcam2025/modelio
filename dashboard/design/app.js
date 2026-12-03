@@ -538,8 +538,10 @@ function toggleMenu() {
 
 async function renderLogin(message) {
   if (state.authMode === undefined) {
-    try { state.authMode = (await api("/api/health")).auth || "password"; } catch { state.authMode = "password"; }
+    try { const hl = await api("/api/health"); state.authMode = hl.auth || "password"; state.passwordReset = !!hl.password_reset; } catch { state.authMode = "password"; }
   }
+  const resetToken = (/^#reset=([a-f0-9]{64})$/.exec(location.hash || "") || [])[1];
+  if (resetToken) return renderReset(resetToken);
   const withEmail = state.authMode === "supabase";
   const phone = isPhone();
   const email = withEmail ? h("input", { id: "em", class: "inp" + (message ? " err" : ""), type: "email", autocomplete: "username", required: true, placeholder: "you@example.com" }) : null;
@@ -565,7 +567,15 @@ async function renderLogin(message) {
   } },
     withEmail ? h("div", { class: "field" }, h("label", { for: "em" }, "Email"), email) : null,
     h("div", { class: "field" }, h("label", { for: "pw" }, "Password"), h("div", { class: "pw-wrap" }, pw, eye)),
-    submit);
+    submit,
+    withEmail && state.passwordReset ? h("button", { type: "button", class: "link center", onclick: () => renderForgot(email.value) }, "Forgot password?") : null);
+  loginFrame(err, form);
+  (email || pw).focus();
+}
+
+// Sign-in screen frame shared by sign-in, forgot password and reset password.
+function loginFrame(err, form) {
+  const phone = isPhone();
   const hero = h("div", { class: "login-hero" },
     h("span", { class: "mark mark-lg" }, phone ? h("span", { class: "mark-letter" }, "S") : "S"),
     h("h1", { class: "disp disp-xl" }, "Shakhira ", h("i", {}, "Admin")),
@@ -580,7 +590,53 @@ async function renderLogin(message) {
       h("span", { class: "ring ring-a", "aria-hidden": "true" }), h("span", { class: "ring ring-b", "aria-hidden": "true" }),
       h("main", { class: "card login-card" }, hero, err, form, note));
   put(document.getElementById("app"), card);
-  (email || pw).focus();
+}
+
+// Forgot password: emails a one-hour reset link to the admin's address (only the existing admin; no sign-up).
+function renderForgot(prefill = "") {
+  const email = h("input", { id: "em", class: "inp", type: "email", autocomplete: "username", required: true, placeholder: "you@example.com", value: prefill });
+  const box = h("div", {});
+  const submit = h("button", { type: "submit", class: "btn btn-gold btn-lg w-full" }, "Email me a reset link");
+  const form = h("form", { class: "login-form" + (isPhone() ? " glass" : ""), onsubmit: async (e) => {
+    e.preventDefault();
+    submit.disabled = true;
+    try { const r = await api("/api/password/forgot", { method: "POST", body: { email: email.value } }); put(box, h("div", { class: "banner b-ok", role: "status" }, r.message)); }
+    catch (ex) { put(box, h("div", { class: "banner b-bad", role: "alert" }, ex.message)); }
+    finally { submit.disabled = false; }
+  } },
+    h("p", { class: "faint sm" }, "Enter your admin email. If it matches, we'll email you a link to choose a new password."),
+    h("div", { class: "field" }, h("label", { for: "em" }, "Email"), email), box, submit,
+    h("button", { type: "button", class: "link center", onclick: () => renderLogin() }, "Back to sign in"));
+  loginFrame(null, form);
+  email.focus();
+}
+
+// The emailed reset link opens /#reset=<token>. Same password rules as Admin account.
+function renderReset(token) {
+  const np = h("input", { id: "np", class: "inp", type: "password", autocomplete: "new-password", required: true, maxlength: 200 });
+  const cp = h("input", { id: "cp", class: "inp", type: "password", autocomplete: "new-password", required: true, maxlength: 200 });
+  const hint = h("span", { class: "hint" });
+  np.addEventListener("input", () => { hint.textContent = strengthHint(np.value); });
+  const box = h("div", {});
+  const submit = h("button", { type: "submit", class: "btn btn-gold btn-lg w-full" }, "Set new password");
+  const done = () => { history.replaceState(null, "", location.pathname); renderLogin(); };
+  const form = h("form", { class: "login-form" + (isPhone() ? " glass" : ""), onsubmit: async (e) => {
+    e.preventDefault();
+    if (np.value !== cp.value) return put(box, h("div", { class: "banner b-bad", role: "alert" }, "The new passwords don't match."));
+    submit.disabled = true;
+    try {
+      await api("/api/password/reset", { method: "POST", body: { token, new_password: np.value, confirm_password: cp.value } });
+      history.replaceState(null, "", location.pathname);
+      put(form, h("div", { class: "banner b-ok", role: "status" }, "Password changed. Every signed-in browser was signed out. Sign in with your new password."),
+        h("button", { type: "button", class: "btn btn-gold btn-lg w-full", onclick: () => renderLogin() }, "Sign in"));
+    } catch (ex) { put(box, h("div", { class: "banner b-bad", role: "alert" }, ex.message)); submit.disabled = false; }
+  } },
+    h("p", { class: "faint sm" }, "Choose a new admin password. At least 6 characters; letters and numbers are fine."),
+    h("div", { class: "field" }, h("label", { for: "np" }, "New password"), np), hint,
+    h("div", { class: "field" }, h("label", { for: "cp" }, "Confirm new password"), cp), box, submit,
+    h("button", { type: "button", class: "link center", onclick: done }, "Back to sign in"));
+  loginFrame(null, form);
+  np.focus();
 }
 
 function renderShell(active) {
@@ -616,6 +672,7 @@ function renderShell(active) {
 
 async function route() {
   state.menu = false;
+  if (/^#reset=/.test(location.hash || "")) return renderLogin();
   if (!state.user) {
     try { const me = await api("/api/me"); state.user = me.user; state.csrf = me.csrf; state.caps = me.capabilities || []; state.automation = me.automation; } catch { return renderLogin(); }
     if ((state.caps || []).includes("bots")) api("/api/bots").then((r) => { state.primaryBot = r.bots.find((b) => b.is_primary)?.username; }).catch(() => {});
@@ -2276,7 +2333,7 @@ async function pageAccount(main) {
     try {
       const r = await api("/api/account/email", { method: "PUT", body: { new_email: newEmail.value, current_password: emPw.input.value } });
       emailForm.reset();
-      msg(emMsg, `Supabase sent a confirmation link to ${r.pending_email}. Open it to finish; until then keep signing in with your current email. Then sign in with the new email.`);
+      msg(emMsg, `${r.via === "resend" ? "We emailed" : "Supabase sent"} a confirmation link to ${r.pending_email}. Open it to finish; until then keep signing in with your current email. Then sign in with the new email.`);
     } catch (ex) { msg(emMsg, ex.message, true); } finally { btn.disabled = false; }
   } }, field("New email", newEmail), emPw.node, emMsg, h("button", { class: "primary", type: "submit" }, "Change email")) : null;
   // Sign out other sessions
@@ -2299,8 +2356,8 @@ async function pageAccount(main) {
     h("div", { class: "grid two" },
       h("section", { class: "card" }, h("h2", {}, "Change password"), h("p", { class: "small muted" }, "At least 6 characters. Letters and numbers are fine. Other sessions are signed out afterwards."), pwForm),
       emailForm ? h("section", { class: "card" }, h("h2", {}, "Change email"),
-        h("p", { class: "small muted" }, "Supabase emails a confirmation link to the new address. Nothing changes until you click it, so you can't be locked out by a typo, and your account (same user, same admin rights) is kept."),
-        a.email_is_placeholder ? h("div", { class: "banner warn" },
+        h("p", { class: "small muted" }, `${a.mail_configured ? "We email" : "Supabase emails"} a confirmation link to the new address. Nothing changes until you click it, so you can't be locked out by a typo, and your account (same user, same admin rights) is kept.`),
+        a.email_is_placeholder && !a.mail_configured ? h("div", { class: "banner warn" },
           h("strong", {}, "Your current email is a placeholder that can't receive mail. "),
           "Before changing it, in your Supabase project (free settings):",
           h("ol", {},
@@ -2309,7 +2366,9 @@ async function pageAccount(main) {
             h("li", {}, `Authentication → URL Configuration → Redirect URLs: add ${location.origin}/** so the confirmation link brings you back here.`))) : null,
         emailForm) : null),
     h("section", { class: "card" }, h("h2", {}, "Sessions"), h("p", { class: "small muted" }, "Sign out every other browser or device that is signed in to this dashboard."), soForm),
-    h("p", { class: "small muted" }, "Forgot your password? Reset it in Supabase (Authentication → Users → your user → Send password recovery) or ask your developer; nothing here sends passwords by email."));
+    h("p", { class: "small muted" }, a.forgot_password
+      ? "Forgot your password? Use “Forgot password?” on the sign-in screen: a one-hour reset link is emailed to your admin email. Passwords are never sent by email. Password and email changes, bot errors and new video-call bookings are also emailed to you."
+      : "Forgot your password? Reset it in Supabase (Authentication → Users → your user → Send password recovery) or ask your developer; nothing here sends passwords by email."));
 }
 
 // ---------- Telegram pages added with the sidebar restructure ----------
