@@ -574,14 +574,17 @@ async function renderLogin(message) {
   const card = phone
     ? h("div", { class: "shell-phone sk login-phone" },
       ambients(),
-      h("main", { class: "login-phone-main" }, hero, err, form, note))
+      h("main", { class: "login-phone-main" }, hero, err, form, note, appFooter()))
     : h("div", { class: "sk login-wrap" },
       h("span", { class: "orb orb-a", "aria-hidden": "true" }), h("span", { class: "orb orb-b", "aria-hidden": "true" }),
       h("span", { class: "ring ring-a", "aria-hidden": "true" }), h("span", { class: "ring ring-b", "aria-hidden": "true" }),
-      h("main", { class: "card login-card" }, hero, err, form, note));
+      h("main", { class: "card login-card" }, hero, err, form, note),
+      appFooter());
   put(document.getElementById("app"), card);
   (email || pw).focus();
 }
+
+function appFooter() { return h("p", { class: "app-credit" }, "Developed by Zarp Studio"); }
 
 function renderShell(active) {
   state.page = active;
@@ -597,7 +600,8 @@ function renderShell(active) {
           active === "overview" ? homeHeader() : h("div", { class: "titlebar" },
             h("h1", { class: "large" }, title),
             h("div", { class: "title-actions" }))),
-        main),
+        main,
+        appFooter()),
       phoneTabbar(active)));
   } else {
     main.className = "content";
@@ -608,7 +612,8 @@ function renderShell(active) {
           h("div", {}, h("div", { class: "crumb" }, "Shakhira"), h("h1", {}, title)),
           h("div", { class: "spacer" }),
           h("div", { class: "clock", "aria-label": "India time" }, h("span", { class: "pip" }), h("b", { "data-clock": "" }, ""), h("span", {}, "IST"))),
-        main)));
+        main,
+        appFooter())));
   }
   startClock();
   return main;

@@ -92,6 +92,8 @@ export function startSplash() {
   const vig = el("div", "sk-splash__vig");
   const brand = el("div", "sk-splash__brand");
   brand.append(el("span", "", "Zarp"), el("span", "", "STUDIO"));
+  const title = el("div", "sk-splash__title");
+  title.append(el("span", "sk-splash__name", "Modelio"), el("span", "sk-splash__credit", "Developed by Zarp Studio"));
   const seal = el("div", "sk-splash__seal");
   seal.append(buildSeal());
   const bar = el("div", "sk-splash__bar");
@@ -101,7 +103,7 @@ export function startSplash() {
   bar.setAttribute("aria-valuemax", "100");
   bar.setAttribute("aria-valuenow", "0");
   bar.append(el("div", "sk-splash__fill"));
-  root.append(img, edge, reveal, shade, vig, brand, seal, bar);
+  root.append(img, edge, reveal, shade, vig, brand, title, seal, bar);
   root.style.setProperty("--p", "0");
   document.body.append(root);
   document.documentElement.classList.add("sk-splash-on");
