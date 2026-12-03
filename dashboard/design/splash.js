@@ -7,6 +7,9 @@ const WEIGHTS = { photo: 0.45, assets: 0.15, pwa: 0.15, app: 0.25 };
 const MIN_MS = 1400;
 const HARD_MS = 8000;
 const FADE_MS = 350;
+// Temporary: keep the splash on screen after load (no fade to login).
+// Set to false to resume the normal dismiss.
+const PAUSE_SPLASH_DISMISS = true;
 const NS = "http://www.w3.org/2000/svg";
 
 function photoUrl() {
@@ -126,6 +129,7 @@ export function startSplash() {
     cancelAnimationFrame(raf);
     clearTimeout(hardTimer);
     mo?.disconnect();
+    if (PAUSE_SPLASH_DISMISS) return;
     root.classList.add("sk-splash--out");
     root.setAttribute("aria-busy", "false");
     setTimeout(() => {
