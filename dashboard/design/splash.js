@@ -86,6 +86,8 @@ export function startSplash() {
   img.alt = "";
   img.decoding = "async";
   img.draggable = false;
+  const edge = el("div", "sk-splash__edge");
+  const reveal = el("div", "sk-splash__reveal");
   const shade = el("div", "sk-splash__shade");
   const vig = el("div", "sk-splash__vig");
   const brand = el("div", "sk-splash__brand");
@@ -99,7 +101,7 @@ export function startSplash() {
   bar.setAttribute("aria-valuemax", "100");
   bar.setAttribute("aria-valuenow", "0");
   bar.append(el("div", "sk-splash__fill"));
-  root.append(img, shade, vig, brand, seal, bar);
+  root.append(img, edge, reveal, shade, vig, brand, seal, bar);
   root.style.setProperty("--p", "0");
   document.body.append(root);
   document.documentElement.classList.add("sk-splash-on");
@@ -146,7 +148,7 @@ export function startSplash() {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
       if (hold !== null) { shown = hold; paint(shown); raf = requestAnimationFrame(tick); return; }
-      // Ease toward the target, but never faster than one full run in MIN_MS so the zoom is always visible.
+      // Ease toward the target, but never faster than one full run in MIN_MS so the reveal is always visible.
       const ease = (target - shown) * (1 - Math.exp(-6 * dt));
       shown = Math.min(target, shown + Math.min(ease, dt / (MIN_MS / 1000)));
       if (target >= 1 && shown > 0.995) shown = 1;
