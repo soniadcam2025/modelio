@@ -1,0 +1,104 @@
+# Phone home + installable app (tg.lovcamx.online)
+
+Applies only to the Claude design UI on **tg.lovcamx.online**, and only at phone width (max-width 820px).
+Desktop (wider than 820px), `dashboard/static` and every other host are unchanged. The CSP, login,
+session cookie, password rules and APIs are unchanged. `.md` files are not bundled by `cloudflare/build.mjs`.
+
+## What changed
+
+| File | Change |
+| --- | --- |
+| `dashboard/design/app.js` | Phone Overview header (logo, SHAKHIRA ADMIN, Menu). **Model** (default) / **Telegram** switch. Model = demo-data home. Telegram = the existing phone Overview, unchanged. Loads `pwa.js` at phone width only. More page gets a "This phone" section. |
+| `dashboard/design/styles.css` | Home, lock screen and "This phone" styles, inside the existing `@media (max-width:820px)` phone block, using the `--ph-*` tokens only. |
+| `dashboard/design/index.html` | Manifest, icons, theme-color (dark/light), iOS home-screen meta. No inline script or style. |
+| `dashboard/design/pwa.js` (new) | Service worker registration, install prompt + iOS hint, app lock, push scaffolding. |
+| `dashboard/design/sw.js` (new) | Served at `/sw.js`. Caches the shell and `/static/design/*`. Never `/api/*`. Push and notification-click handlers. |
+| `dashboard/design/manifest.webmanifest` (new) | Served at `/manifest.webmanifest`. Standalone, portrait, `#050406` splash. |
+| `dashboard/design/icons/*` (new) | 192, 512, maskable 512, Apple 180 and the notification badge. |
+| `cloudflare/build.mjs` | Bundles `.png` and `.webmanifest`, serves `sw.js` and the manifest from `/`, stamps `sw.js` with a hash of the bundle. |
+| `cloudflare/src/index.js` | `/sw.js` and `/manifest.webmanifest` sent with `Cache-Control: no-cache` (like `/`). |
+| `cloudflare/test/pwa.test.mjs` (new) | Tests for host isolation, caching rules, no secrets, Model/Telegram wiring and the unchanged tab bar. |
+
+## Model home: demo data
+
+`MODEL_DEMO` in `app.js` holds Maya, 42,000 / 60,000 tokens, 92/100, 8,420 followers and 320 favorites.
+These numbers are frozen constants and are always labelled **Demo data**. No new backend, database or API was added.
+
+The Telegram view runs the existing `pageOverview` (same `/api/overview`, video-call and bookings calls) the first
+time it is opened. The theme button has gone from the Overview header to match the approved design. Theme stays in
+**More → Appearance**.
+
+## Install
+
+- **Android Chrome:** the browser offers install once the manifest, service worker and HTTPS are in place. When
+  `beforeinstallprompt` fires, **More → This phone → Install Shakhira Admin** shows. Otherwise the hint
+  "⋮ → Install app" is shown.
+- **iPhone (Safari):** shows "Share → Add to Home Screen". There is no install prompt on iOS.
+- The splash uses `background_color #050406` with the icon. The browser bar follows the in-app theme.
+
+## App lock
+
+**More → This phone → Set up app lock:**
+- A 4–8 digit PIN, stored as a PBKDF2-SHA256 (210,000 rounds) salted hash in `localStorage["sk-lock"]`.
+- Optional fingerprint or face, through a WebAuthn platform credential with user verification required. Its public
+  key is kept on the phone, and each unlock checks the challenge, origin, RP hash, the user-verified flag and the
+  signature.
+- After 5 wrong PINs the PIN is disabled. Fingerprint/face or the **account password** still work.
+- The password fallback posts once to the existing `/api/login` (same rate limit, same cookie). It is never stored.
+- If the PIN is forgotten, "Sign out and remove the lock" calls `/api/logout` and clears the lock. A full sign-in
+  is then needed.
+- The lock runs on cold start and when returning after the chosen time (immediately, 1, 5 or 15 minutes).
+
+**What it is:** a gate on opening the already-signed-in app on this phone.
+
+**What it is not:** a server-side control.
+- The session cookie (HttpOnly, 12 h) is unchanged.
+- Someone with developer access to an unlocked phone could bypass a client-side lock.
+- Clearing the site's data removes both the lock and the session cookie, so that path ends at the normal sign-in.
+- A server-enforced passkey would need new endpoints, which were out of scope.
+
+## Caching (performance)
+
+- `sw.js` caches only `/`, `/static/design/*` and the manifest, under a cache name stamped by the build. Each deploy
+  that changes a design file installs a new cache and deletes the old one.
+- `/` is network-first, with the cached copy for offline starts. The shell HTML contains no user data.
+- `/api/*`, `/vc/*`, `/internal/*`, non-GET requests and other origins are **never** intercepted or cached. Signed-in
+  data stays network-only, as the API already sends `Cache-Control: no-store`.
+- Desktop loads nothing new: `pwa.js` is a dynamic import used only at phone width.
+
+## Push alerts: what is still needed on the server
+
+Client scaffolding is done:
+- The permission prompt.
+- The subscribe call (only when `PUSH_PUBLIC_KEY` and `PUSH_SUBSCRIBE_URL` are set in `pwa.js`).
+- The `push` and `notificationclick` handlers in `sw.js`. Clicks open only same-site paths.
+- "Show a test alert", which is local and not sent by any server.
+
+**Nothing is sent today.** To finish it:
+
+1. **VAPID keys.** Generate one P-256 key pair.
+   - Put the **public** key (base64url) in `PUSH_PUBLIC_KEY` in `pwa.js`.
+   - Store the **private** key only as a Worker secret, e.g. `wrangler secret put VAPID_PRIVATE_KEY`, plus
+     `VAPID_SUBJECT = mailto:…`. Never commit it.
+2. **Storage.** A `push_subscriptions` table (endpoint unique, p256dh, auth, created_at, last_ok_at) in
+   Supabase/D1, with a migration.
+3. **API.**
+   - `POST /api/push/subscriptions` and `DELETE /api/push/subscriptions` behind the existing session + CSRF checks.
+   - Accept only `https` endpoints of known push services (FCM, Mozilla, Apple).
+   - Then set `PUSH_SUBSCRIBE_URL`.
+4. **Sender in the Worker.** Web Push (RFC 8030), with aes128gcm payload encryption (RFC 8291) and a VAPID ES256 JWT
+   (RFC 8292), using WebCrypto. Delete a subscription when it gets a 404 or 410.
+5. **Triggers.** From the existing scheduler, send counts only, e.g. `{"title":"2 posts failed","url":"/#content"}`.
+   No member names, usernames, per-person amounts or secrets in payloads.
+6. **iPhone.** Web Push works only for the installed home-screen app (iOS 16.4+).
+
+The CSP needs no change: the browser talks only to its own push service, and the server sends.
+
+## Test locally (no deploy)
+
+```
+cd cloudflare && npm run build && node --test test/pwa.test.mjs test/design-ui.test.mjs
+```
+
+The test "the legacy dashboard differs from main only in the password hint" needs full git history to diff
+against. In a shallow clone it fails before and after this change.

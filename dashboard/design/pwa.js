@@ -1,0 +1,411 @@
+// Phone-only extras for Shakhira Admin on tg.lovcamx.online. app.js imports this file only at max-width 820px.
+//
+//  1. Install: service worker registration, Android "Install app" (beforeinstallprompt), iPhone Add to Home Screen hint.
+//  2. App lock: fingerprint / face (WebAuthn platform authenticator), a PIN, and the account password as fallback.
+//     It gates opening the already-signed-in app on THIS phone. It does not replace sign-in: the server session
+//     cookie (HttpOnly, 12 hours) is unchanged, and the account password is never stored here.
+//  3. Push alerts: client scaffolding only. No VAPID keys and no server endpoint exist yet (see PWA.md).
+//
+// No secrets in this file. Text is inserted with textContent via h(), never innerHTML. No inline styles (strict CSP).
+
+const LOCK_KEY = "sk-lock"; // { pin: {salt, hash, iter}, cred: {id, spki, alg}, after: seconds, tries }
+const PIN_ITERATIONS = 210000;
+const MAX_PIN_TRIES = 5;
+const LOCK_AFTER = [[0, "Immediately"], [60, "After 1 minute"], [300, "After 5 minutes"], [900, "After 15 minutes"]];
+
+// Push: fill these in only when the server side exists. PUSH_PUBLIC_KEY is the VAPID *public* key (base64url,
+// safe to ship). The VAPID private key stays a Worker secret and must never appear in frontend code.
+const PUSH_PUBLIC_KEY = "";
+const PUSH_SUBSCRIBE_URL = ""; // e.g. "/api/push/subscriptions" (not implemented on the server yet)
+
+let ui = null; // { h, put, icon, toast, api, field, onSession } from app.js
+let started = false;
+let deferredInstall = null;
+let hiddenAt = 0;
+let lockOpen = null; // Promise while the lock screen is showing
+let settingsSlot = null;
+let platformAuth = null; // cached result of isUserVerifyingPlatformAuthenticatorAvailable()
+
+export function init(helpers) { ui = helpers; }
+
+export async function start({ lockNow = true } = {}) {
+  if (!started) {
+    started = true;
+    whenLoaded(registerServiceWorker);
+    addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferredInstall = e; paintSettings(); });
+    addEventListener("appinstalled", () => { deferredInstall = null; ui.toast("Shakhira Admin is on your home screen"); paintSettings(); });
+    document.addEventListener("visibilitychange", onVisibility);
+    addEventListener("pageshow", (e) => { if (e.persisted && lockEnabled()) showLock(); });
+    syncThemeColor();
+    new MutationObserver(syncThemeColor).observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode"] });
+  }
+  if (lockNow && lockEnabled()) await showLock();
+}
+
+// ---------- 1. install ----------
+
+function whenLoaded(fn) {
+  if (document.readyState === "complete") setTimeout(fn, 0);
+  else addEventListener("load", () => setTimeout(fn, 0), { once: true });
+}
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator) || !isSecureContext) return;
+  navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => { /* app works without it */ });
+}
+const isStandalone = () => matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+// The browser bar follows the in-app theme (light | dark | system), not only the system setting.
+function syncThemeColor() {
+  const color = document.documentElement.dataset.mode === "light" ? "#F8EEEA" : "#050406";
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", color));
+}
+
+async function promptInstall() {
+  if (!deferredInstall) return;
+  const e = deferredInstall;
+  deferredInstall = null;
+  await e.prompt();
+  const choice = await e.userChoice.catch(() => null);
+  if (choice?.outcome !== "accepted") ui.toast("Not installed. You can install it later from here.");
+  paintSettings();
+}
+
+// ---------- 2. app lock ----------
+
+function readLock() {
+  try { const v = JSON.parse(localStorage.getItem(LOCK_KEY) || "null"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+function writeLock(v) { try { localStorage.setItem(LOCK_KEY, JSON.stringify(v)); } catch { /* private mode: lock stays off */ } }
+export const lockEnabled = () => !!readLock().pin;
+
+function onVisibility() {
+  if (!lockEnabled()) return;
+  if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+  const after = Number(readLock().after ?? 60);
+  if (hiddenAt && Date.now() - hiddenAt >= after * 1000) showLock();
+  hiddenAt = 0;
+}
+
+const b64u = {
+  enc(buf) { let s = ""; for (const b of new Uint8Array(buf)) s += String.fromCharCode(b); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); },
+  dec(str) { const s = atob(String(str).replace(/-/g, "+").replace(/_/g, "/")); const out = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i); return out; },
+};
+const validPin = (pin) => /^\d{4,8}$/.test(pin);
+
+async function pinHash(pin, salt, iterations) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: b64u.dec(salt), iterations }, key, 256);
+  return b64u.enc(bits);
+}
+async function setPin(pin) {
+  const salt = b64u.enc(crypto.getRandomValues(new Uint8Array(16)));
+  const lock = readLock();
+  writeLock({ ...lock, pin: { salt, iter: PIN_ITERATIONS, hash: await pinHash(pin, salt, PIN_ITERATIONS) }, tries: 0, after: lock.after ?? 60 });
+}
+async function checkPin(pin) {
+  const lock = readLock();
+  if (!lock.pin || (lock.tries || 0) >= MAX_PIN_TRIES) return false;
+  const ok = (await pinHash(pin, lock.pin.salt, lock.pin.iter)) === lock.pin.hash;
+  writeLock({ ...lock, tries: ok ? 0 : (lock.tries || 0) + 1 });
+  return ok;
+}
+
+async function platformAuthAvailable() {
+  if (platformAuth !== null) return platformAuth;
+  try {
+    platformAuth = !!(window.PublicKeyCredential && isSecureContext
+      && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+  } catch { platformAuth = false; }
+  return platformAuth;
+}
+
+// Creates a passkey on this phone's own fingerprint/face sensor. Nothing is sent to the server: the credential only
+// unlocks this app on this phone. The public key is kept so each unlock signature can be checked.
+async function registerBiometric() {
+  const cred = await navigator.credentials.create({ publicKey: {
+    rp: { name: "Shakhira Admin", id: location.hostname },
+    user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "shakhira-admin-phone", displayName: "Shakhira Admin (this phone)" },
+    challenge: crypto.getRandomValues(new Uint8Array(32)),
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+    authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
+    attestation: "none",
+    timeout: 60000,
+  } });
+  const r = cred.response;
+  const spki = typeof r.getPublicKey === "function" ? r.getPublicKey() : null;
+  if (!spki) throw new Error("This browser can't use fingerprint or face for the app lock. Use the PIN.");
+  const alg = typeof r.getPublicKeyAlgorithm === "function" ? r.getPublicKeyAlgorithm() : -7;
+  writeLock({ ...readLock(), cred: { id: b64u.enc(cred.rawId), spki: b64u.enc(spki), alg } });
+}
+
+async function verifyBiometric() {
+  const c = readLock().cred;
+  if (!c) return false;
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  const a = await navigator.credentials.get({ publicKey: {
+    challenge, rpId: location.hostname, userVerification: "required", timeout: 60000,
+    allowCredentials: [{ type: "public-key", id: b64u.dec(c.id), transports: ["internal"] }],
+  } });
+  if (!a || b64u.enc(a.rawId) !== c.id) return false;
+  const res = a.response;
+  const client = JSON.parse(new TextDecoder().decode(res.clientDataJSON));
+  if (client.type !== "webauthn.get" || client.challenge !== b64u.enc(challenge) || client.origin !== location.origin) return false;
+  const auth = new Uint8Array(res.authenticatorData);
+  const rpHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(location.hostname)));
+  if (!rpHash.every((v, i) => v === auth[i])) return false;
+  if ((auth[32] & 0x05) !== 0x05) return false; // user present (0x01) and user verified (0x04)
+  const clientHash = new Uint8Array(await crypto.subtle.digest("SHA-256", res.clientDataJSON));
+  const signed = new Uint8Array(auth.length + clientHash.length);
+  signed.set(auth); signed.set(clientHash, auth.length);
+  return verifySignature(c, new Uint8Array(res.signature), signed);
+}
+async function verifySignature(c, sig, data) {
+  try {
+    if (c.alg === -7) {
+      const key = await crypto.subtle.importKey("spki", b64u.dec(c.spki), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+      return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, derToRaw(sig), data);
+    }
+    if (c.alg === -257) {
+      const key = await crypto.subtle.importKey("spki", b64u.dec(c.spki), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+      return await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, data);
+    }
+  } catch { /* malformed signature */ }
+  return false;
+}
+// WebAuthn ES256 signatures are DER SEQUENCE{r, s}; WebCrypto wants the 64-byte r||s form.
+function derToRaw(der) {
+  let i = 2;
+  const part = () => {
+    if (der[i++] !== 0x02) throw new Error("bad signature");
+    const len = der[i++];
+    let v = der.slice(i, i + len); i += len;
+    while (v.length > 32 && v[0] === 0) v = v.slice(1);
+    const out = new Uint8Array(32); out.set(v, 32 - v.length); return out;
+  };
+  const raw = new Uint8Array(64); raw.set(part()); raw.set(part(), 32);
+  return raw;
+}
+
+// Full-screen lock. #app is hidden and inert underneath, so nothing behind it can be seen or tapped.
+export function showLock() {
+  if (lockOpen) return lockOpen;
+  const { h, icon } = ui;
+  const app = document.getElementById("app");
+  app.hidden = true; app.inert = true;
+  lockOpen = new Promise((resolve) => {
+    const screen = h("div", { class: "sk lock-screen login-phone", role: "dialog", "aria-modal": "true", "aria-labelledby": "lock-h" },
+      h("div", { class: "amb", "aria-hidden": "true" }, h("i"), h("i"), h("i")));
+    const card = h("div", { class: "lock-card" });
+    screen.append(card);
+    document.body.append(screen);
+    const done = () => {
+      screen.remove(); app.hidden = false; app.inert = false; lockOpen = null; hiddenAt = 0;
+      paintSettings();
+      resolve(true);
+    };
+    const header = (sub) => [
+      h("span", { class: "home-logo lock-logo", "aria-hidden": "true" }, h("span", { class: "mark-letter" }, "S")),
+      h("h1", { class: "lock-title", id: "lock-h" }, "Shakhira Admin is locked"),
+      h("p", { class: "lock-sub" }, sub)];
+
+    const pinView = async () => {
+      const lock = readLock();
+      const blocked = (lock.tries || 0) >= MAX_PIN_TRIES;
+      const msg = h("p", { class: "lock-msg", role: "alert" }, blocked ? "Too many wrong PINs. Use your fingerprint, face or account password." : "");
+      const pin = h("input", { class: "lock-pin", type: "password", inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", maxlength: "8", "aria-label": "PIN", disabled: blocked });
+      const bioOk = !!lock.cred && await platformAuthAvailable();
+      const bio = bioOk ? h("button", { type: "button", class: "btn btn-gold", onclick: async () => {
+        try { if (await verifyBiometric()) { writeLock({ ...readLock(), tries: 0 }); return done(); } msg.textContent = "That didn't match. Try again or use the PIN."; }
+        catch { msg.textContent = "Fingerprint or face was cancelled. Try again or use the PIN."; }
+      } }, icon("finger"), "Unlock with fingerprint or face") : null;
+      const form = h("form", { onsubmit: async (e) => {
+        e.preventDefault();
+        if (!validPin(pin.value)) { msg.textContent = "Enter your 4–8 digit PIN."; return; }
+        if (await checkPin(pin.value)) return done();
+        const left = MAX_PIN_TRIES - (readLock().tries || 0);
+        pin.value = "";
+        msg.textContent = left > 0 ? `Wrong PIN. ${left} ${left === 1 ? "try" : "tries"} left.` : "Too many wrong PINs. Use your fingerprint, face or account password.";
+        if (left <= 0) pin.disabled = true;
+      } }, pin, h("button", { type: "submit", class: "btn" + (bio ? "" : " btn-gold"), disabled: blocked }, "Unlock with PIN"));
+      ui.put(card, ...header("Unlock to open the admin on this phone."), bio, form, msg,
+        h("button", { type: "button", class: "link lock-link", onclick: passwordView }, "Use account password instead"));
+      // Android Chrome allows the sensor prompt without a tap; iPhone needs the button.
+      if (bio && !isIOS()) bio.click();
+      else if (!blocked) pin.focus();
+    };
+
+    // Fallback: the existing sign-in endpoint checks the account password (same rate limit, same session cookie).
+    // The password is sent once over HTTPS and is never stored on the phone.
+    const passwordView = async () => {
+      let mode = "password";
+      try { mode = (await ui.api("/api/health")).auth || "password"; } catch { /* offline: password field only */ }
+      const msg = h("p", { class: "lock-msg", role: "alert" });
+      const email = mode === "supabase" ? h("input", { type: "email", autocomplete: "username", required: true, "aria-label": "Sign-in email" }) : null;
+      const pw = h("input", { type: "password", autocomplete: "current-password", required: true, "aria-label": "Account password" });
+      const submit = h("button", { type: "submit", class: "btn btn-gold" }, "Unlock");
+      const form = h("form", { onsubmit: async (e) => {
+        e.preventDefault();
+        submit.disabled = true;
+        try {
+          const r = await ui.api("/api/login", { method: "POST", body: email ? { email: email.value, password: pw.value } : { password: pw.value } });
+          pw.value = "";
+          ui.onSession?.(r); // the fresh session cookie comes with a fresh CSRF token
+          writeLock({ ...readLock(), tries: 0 });
+          done();
+          ui.toast("Unlocked. You can change the PIN in More → This phone.");
+        } catch (ex) { msg.textContent = ex.message; submit.disabled = false; pw.value = ""; }
+      } },
+        email ? ui.field("Sign-in email", email) : null,
+        ui.field("Account password", pw),
+        submit);
+      ui.put(card, ...header("Enter your account password. It is checked by the server and not saved on this phone."), form, msg,
+        h("button", { type: "button", class: "link lock-link", onclick: pinView }, "Back"),
+        h("button", { type: "button", class: "link lock-link bad", onclick: resetPhone }, "Sign out and remove the lock on this phone"));
+      (email || pw).focus();
+    };
+    pinView();
+  });
+  return lockOpen;
+}
+
+// Last resort if the PIN is forgotten: end the server session and forget this phone's lock. Signing in again needs
+// the full account sign-in, so this never opens the app by itself.
+async function resetPhone() {
+  if (!confirm("Sign out and remove the app lock from this phone? You will need to sign in again.")) return;
+  try {
+    const me = await fetch("/api/me", { credentials: "same-origin", headers: { Accept: "application/json" } });
+    if (me.ok) {
+      const { csrf } = await me.json();
+      await fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrf || "" } });
+    }
+  } catch { /* offline: the lock is still removed and the cookie expires on its own */ }
+  try { localStorage.removeItem(LOCK_KEY); } catch { /* ignore */ }
+  location.replace("/");
+}
+
+// ---------- 3. push alerts (scaffolding) ----------
+
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && isSecureContext;
+const pushReady = () => !!(PUSH_PUBLIC_KEY && PUSH_SUBSCRIBE_URL);
+
+async function enableAlerts() {
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") { ui.toast("Alerts are blocked. Allow notifications for this site in your phone settings.", true); return paintSettings(); }
+  if (!pushReady()) { ui.toast("Notifications allowed. Push alerts start once the server part is set up."); return paintSettings(); }
+  const reg = await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription())
+    || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u.dec(PUSH_PUBLIC_KEY) });
+  // The subscription (endpoint + keys) is not a secret, but it is tied to this session: send it with CSRF.
+  await ui.api(PUSH_SUBSCRIBE_URL, { method: "POST", body: sub.toJSON() });
+  ui.toast("Push alerts are on for this phone");
+  paintSettings();
+}
+async function testAlert() {
+  const reg = await navigator.serviceWorker.ready;
+  await reg.showNotification("Shakhira Admin", { body: "Test alert from this phone. Nothing was sent by the server.", icon: "/static/design/icons/icon-192.png", badge: "/static/design/icons/badge-96.png", tag: "sk-test" });
+}
+
+// ---------- More → This phone ----------
+
+export function renderSettings(slot) { settingsSlot = slot; paintSettings(); }
+
+async function paintSettings() {
+  if (!ui || !settingsSlot?.isConnected) return;
+  const { h, icon, put } = ui;
+  const lock = readLock();
+  const hasPin = !!lock.pin;
+  const bioAvail = await platformAuthAvailable();
+  const row = (tileIcon, title, sub, end) => h("div", { class: "ph-row" },
+    h("span", { class: "ph-tile" }, icon(tileIcon)),
+    h("span", { class: "tx" }, h("b", {}, title), sub ? h("span", { class: "small" }, sub) : null),
+    end ? h("span", { class: "ph-val" }, end) : null);
+  const blocks = [h("p", { class: "phone-sec" }, "This phone")];
+
+  // install
+  const install = [];
+  if (isStandalone()) install.push(row("download", "App installed", "Opened from your home screen", h("span", { class: "ph-pill good" }, "On")));
+  else if (deferredInstall) install.push(row("download", "Install app", "Opens full screen from your home screen, like an app."), h("div", { class: "pwa-actions" }, h("button", { type: "button", class: "btn btn-gold", onclick: promptInstall }, "Install Shakhira Admin")));
+  else if (isIOS()) install.push(row("download", "Add to Home Screen", null), h("p", { class: "pwa-note" }, "In Safari, tap Share, then Add to Home Screen. Open Shakhira Admin from the new icon."));
+  else install.push(row("download", "Add to Home screen", null), h("p", { class: "pwa-note" }, "In Chrome, open the ⋮ menu and tap Install app (or Add to Home screen)."));
+  blocks.push(h("section", { class: "card flush" }, h("div", { class: "ph-list" }, install)));
+
+  // lock
+  const lockBox = h("section", { class: "card flush" });
+  const lockRows = [row("lock", "App lock", hasPin ? "Needed to open the admin on this phone" : "Off. Anyone holding this unlocked phone can open the admin.", h("span", { class: "ph-pill" + (hasPin ? " good" : "") }, hasPin ? "On" : "Off"))];
+  if (!hasPin) {
+    lockRows.push(h("div", { class: "pwa-actions" }, h("button", { type: "button", class: "btn btn-gold", onclick: () => pinForm(lockBox, false) }, "Set up app lock")));
+  } else {
+    if (bioAvail) {
+      lockRows.push(h("label", { class: "ios-switch ph-row" }, "Fingerprint or face",
+        h("input", { type: "checkbox", role: "switch", checked: !!lock.cred, onchange: async (e) => {
+          if (e.target.checked) {
+            try { await registerBiometric(); ui.toast("Fingerprint or face is on"); } catch (ex) { e.target.checked = false; ui.toast(ex.message || "Not turned on", true); }
+          } else { const { cred, ...rest } = readLock(); writeLock(rest); ui.toast("Fingerprint or face is off. The PIN still works."); }
+          paintSettings();
+        } })));
+    } else {
+      lockRows.push(h("p", { class: "pwa-note" }, "This phone or browser has no fingerprint or face unlock for websites. The PIN is used instead."));
+    }
+    const after = h("select", { "aria-label": "Lock after", onchange: (e) => writeLock({ ...readLock(), after: Number(e.target.value) }) },
+      LOCK_AFTER.map(([sec, label]) => h("option", { value: String(sec), selected: Number(lock.after ?? 60) === sec }, label)));
+    lockRows.push(h("div", { class: "pwa-form" }, ui.field("Lock when the app is left", after)));
+    lockRows.push(h("div", { class: "pwa-actions" },
+      h("button", { type: "button", class: "btn", onclick: () => showLock() }, "Lock now"),
+      h("button", { type: "button", class: "btn", onclick: () => pinForm(lockBox, true) }, "Change PIN"),
+      h("button", { type: "button", class: "btn btn-danger", onclick: () => turnOffLock(lockBox) }, "Turn off")));
+  }
+  put(lockBox, h("div", { class: "ph-list" }, lockRows));
+  blocks.push(lockBox);
+
+  // alerts
+  const perm = pushSupported() ? Notification.permission : "unsupported";
+  const alertRows = [row("bell", "Alerts", perm === "unsupported" ? (isIOS() && !isStandalone() ? "On iPhone, alerts work only after Add to Home Screen." : "Not supported in this browser.")
+    : !pushReady() ? "Server part not set up yet. Nothing is sent." : perm === "granted" ? "On for this phone" : "Off",
+  h("span", { class: "ph-pill" + (perm === "granted" ? " good" : "") }, perm === "granted" ? "Allowed" : perm === "denied" ? "Blocked" : "Off"))];
+  if (perm !== "unsupported") {
+    alertRows.push(h("div", { class: "pwa-actions" },
+      perm !== "granted" ? h("button", { type: "button", class: "btn", disabled: perm === "denied", onclick: () => enableAlerts().catch((e) => ui.toast(e.message, true)) }, "Allow alerts") : null,
+      perm === "granted" ? h("button", { type: "button", class: "btn", onclick: () => testAlert().catch((e) => ui.toast(e.message, true)) }, "Show a test alert") : null));
+  }
+  blocks.push(h("section", { class: "card flush" }, h("div", { class: "ph-list" }, alertRows)));
+  put(settingsSlot, ...blocks);
+}
+
+function pinForm(box, changing) {
+  const { h, put, field } = ui;
+  const msg = h("p", { class: "lock-msg", role: "alert" });
+  const opts = { type: "password", inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", maxlength: "8" };
+  const current = changing ? h("input", { ...opts, "aria-label": "Current PIN" }) : null;
+  const a = h("input", { ...opts, "aria-label": "New PIN" });
+  const b = h("input", { ...opts, "aria-label": "New PIN again" });
+  put(box, h("form", { class: "pwa-form", onsubmit: async (e) => {
+    e.preventDefault();
+    if (changing && !(await checkPin(current.value))) { msg.textContent = "Current PIN is wrong."; return; }
+    if (!validPin(a.value)) { msg.textContent = "Use 4 to 8 digits."; return; }
+    if (a.value !== b.value) { msg.textContent = "The two PINs don't match."; return; }
+    await setPin(a.value);
+    ui.toast(changing ? "PIN changed" : "App lock is on");
+    paintSettings();
+  } },
+    h("p", { class: "small" }, "The PIN unlocks the admin on this phone only. It is stored as a salted hash here, never sent anywhere. Don't reuse your account password."),
+    current ? field("Current PIN", current) : null,
+    field("New PIN (4–8 digits)", a), field("New PIN again", b), msg,
+    h("div", { class: "row" }, h("button", { type: "button", class: "btn", onclick: paintSettings }, "Cancel"), h("button", { type: "submit", class: "btn btn-gold" }, "Save PIN"))));
+  (current || a).focus();
+}
+
+function turnOffLock(box) {
+  const { h, put, field } = ui;
+  const msg = h("p", { class: "lock-msg", role: "alert" });
+  const pin = h("input", { type: "password", inputmode: "numeric", pattern: "[0-9]*", autocomplete: "off", maxlength: "8", "aria-label": "PIN" });
+  put(box, h("form", { class: "pwa-form", onsubmit: async (e) => {
+    e.preventDefault();
+    if (!(await checkPin(pin.value))) { msg.textContent = "Wrong PIN."; return; }
+    try { localStorage.removeItem(LOCK_KEY); } catch { /* ignore */ }
+    ui.toast("App lock is off on this phone");
+    paintSettings();
+  } }, field("Enter your PIN to turn the lock off", pin), msg,
+  h("div", { class: "row" }, h("button", { type: "button", class: "btn", onclick: paintSettings }, "Cancel"), h("button", { type: "submit", class: "btn btn-danger" }, "Turn off app lock"))));
+  pin.focus();
+}
