@@ -18,8 +18,8 @@ html.sk-splash-on, html.sk-splash-on body { overflow: hidden; }
 .sk-splash__edge {
   position: absolute; inset: 0; pointer-events: none;
   -webkit-backdrop-filter: blur(calc(22px * (1 - var(--p)))); backdrop-filter: blur(calc(22px * (1 - var(--p))));
-  --m: linear-gradient(to bottom, #000 0%, transparent 28%), linear-gradient(to top, #000 0%, transparent 28%),
-        linear-gradient(to right, #000 0%, transparent 26%), linear-gradient(to left, #000 0%, transparent 26%);
+  --m: linear-gradient(to bottom, rgb(0, 0, 0) 0%, transparent 28%), linear-gradient(to top, rgb(0, 0, 0) 0%, transparent 28%),
+        linear-gradient(to right, rgb(0, 0, 0) 0%, transparent 26%), linear-gradient(to left, rgb(0, 0, 0) 0%, transparent 26%);
   -webkit-mask-image: var(--m); mask-image: var(--m);
 }
 /* Vertical mask reveal: a hazy dark veil whose edge sweeps top to bottom with --p, lifting clarity and brightness. */
@@ -27,7 +27,7 @@ html.sk-splash-on, html.sk-splash-on body { overflow: hidden; }
   position: absolute; inset: 0; pointer-events: none;
   background: rgba(8, 8, 10, 0.55);
   -webkit-backdrop-filter: blur(calc(8px * (1 - var(--p)))); backdrop-filter: blur(calc(8px * (1 - var(--p))));
-  --r: linear-gradient(to bottom, transparent 0%, transparent calc(var(--p) * 140% - 40%), #000 calc(var(--p) * 140%), #000 100%);
+  --r: linear-gradient(to bottom, transparent 0%, transparent calc(var(--p) * 140% - 40%), rgb(0, 0, 0) calc(var(--p) * 140%), rgb(0, 0, 0) 100%);
   -webkit-mask-image: var(--r); mask-image: var(--r);
 }
 @media (prefers-reduced-motion: reduce) {
