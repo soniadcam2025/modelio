@@ -1,0 +1,58 @@
+/* Phone splash. Every rule is scoped to .sk-splash, so this file is inert on desktop. No inline styles anywhere. */
+html.sk-splash-on, html.sk-splash-on body { overflow: hidden; }
+.sk-splash {
+  --p: 0;
+  position: fixed; inset: 0; z-index: 100000;
+  background: rgb(8, 8, 10); overflow: hidden;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+  opacity: 1; transition: opacity 350ms ease;
+}
+.sk-splash--out { opacity: 0; pointer-events: none; }
+.sk-splash__img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: 40% 50%;
+  transform-origin: 36% 16%;
+  transform: translate(calc(14% * (1 - var(--p))), calc(22% * (1 - var(--p)))) scale(calc(2.8 - 1.8 * var(--p)));
+  filter: brightness(calc(0.38 + 0.62 * var(--p))) contrast(calc(1.08 - 0.08 * var(--p)));
+  will-change: transform, filter;
+}
+.sk-splash__shade {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.25) 30%, rgba(0,0,0,0.92) 62%, rgb(0,0,0) 100%);
+  opacity: calc(1 - var(--p));
+}
+.sk-splash__vig {
+  position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 40%, rgba(0,0,0,0.78) 100%);
+  opacity: calc(1 - 0.55 * var(--p));
+}
+.sk-splash__brand {
+  position: absolute; left: calc(7px + env(safe-area-inset-left, 0px)); top: calc(14% + 0px);
+  display: flex; gap: 1.5em; writing-mode: vertical-lr; white-space: nowrap;
+  font: 500 11px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif;
+  letter-spacing: 0.3em; color: rgb(255,255,255); text-transform: none; pointer-events: none;
+  text-shadow: 0 0 6px rgba(0,0,0,0.6);
+}
+.sk-splash__seal {
+  position: absolute; width: 68px; height: 68px;
+  top: calc(14px + env(safe-area-inset-top, 0px)); right: calc(14px + env(safe-area-inset-right, 0px));
+  filter: drop-shadow(0 2px 6px rgba(0,0,0,0.55));
+  animation: sk-splash-spin 10s linear infinite;
+}
+.sk-splash__seal-svg { width: 100%; height: 100%; display: block; }
+.sk-splash__seal-text { fill: rgb(58,60,66); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+@keyframes sk-splash-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sk-splash__seal { animation: none; } }
+.sk-splash__bar {
+  position: absolute; height: 7px; border-radius: 999px; overflow: visible;
+  left: 28px; right: 28px; bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+  background: rgb(58, 14, 16);
+  box-shadow: inset 0 0 0 1px rgba(255,60,60,0.12);
+}
+.sk-splash__fill {
+  position: absolute; inset: 0; border-radius: 999px;
+  background: linear-gradient(to right, rgb(214,24,36), rgb(255,56,64));
+  box-shadow: 0 0 10px rgb(255,40,48), 0 0 22px rgba(255,40,48,0.55);
+  transform-origin: 0 50%; transform: scaleX(var(--p));
+  will-change: transform;
+}
