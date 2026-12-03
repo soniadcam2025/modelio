@@ -11,7 +11,7 @@ html.sk-splash-on, html.sk-splash-on body { overflow: hidden; }
 .sk-splash__img {
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: 40% 50%;
-  filter: brightness(calc(0.38 + 0.62 * var(--p))) contrast(calc(1.08 - 0.08 * var(--p)));
+  filter: brightness(calc(0.38 + 0.52 * var(--p))) blur(calc(3px * var(--p))) contrast(calc(1.08 - 0.08 * var(--p)));
   will-change: filter;
 }
 /* Gaussian edge blur: blur strongest at progress 0, eases to none at 1. Mask keeps only a soft band on all four sides. */
