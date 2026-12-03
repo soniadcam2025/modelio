@@ -9,7 +9,7 @@ const HARD_MS = 8000;
 const FADE_MS = 350;
 // Temporary: keep the splash on screen after load (no fade to login).
 // Set to false to resume the normal dismiss.
-const PAUSE_SPLASH_DISMISS = true;
+const PAUSE_SPLASH_DISMISS = false;
 const NS = "http://www.w3.org/2000/svg";
 
 function photoUrl() {
