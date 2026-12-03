@@ -37,24 +37,34 @@ function svg(tag, attrs) {
   return n;
 }
 
+function stopGrad(id, y1, y2, stops) {
+  const g = svg("linearGradient", { id, gradientUnits: "userSpaceOnUse", x1: "0", y1: String(y1), x2: "0", y2: String(y2) });
+  stops.forEach(([o, c]) => g.append(svg("stop", { offset: o, "stop-color": c })));
+  return g;
+}
+
 function buildSeal() {
-  const s = svg("svg", { viewBox: "0 0 100 100", class: "sk-splash__seal-svg", "aria-hidden": "true", focusable: "false" });
+  // 142x142 badge, centre (71,71): disc r48, ring r48..71, pure grayscale, no shine/shadow.
+  const s = svg("svg", { viewBox: "0 0 142 142", class: "sk-splash__seal-svg", "aria-hidden": "true", focusable: "false" });
   const defs = svg("defs");
-  const g = svg("linearGradient", { id: "sk-seal-grad", x1: "0", y1: "0", x2: "1", y2: "1" });
-  [["0", "rgb(246,247,249)"], ["0.45", "rgb(170,174,182)"], ["1", "rgb(214,217,223)"]].forEach(([o, c]) => g.append(svg("stop", { offset: o, "stop-color": c })));
-  const r = svg("radialGradient", { id: "sk-seal-shine", cx: "0.3", cy: "0.25", r: "0.6" });
-  r.append(svg("stop", { offset: "0", "stop-color": "rgb(255,255,255)", "stop-opacity": "0.75" }), svg("stop", { offset: "1", "stop-color": "rgb(255,255,255)", "stop-opacity": "0" }));
-  defs.append(g, r, svg("path", { id: "sk-seal-path", d: "M50,50 m-33,0 a33,33 0 1,1 66,0 a33,33 0 1,1 -66,0" }));
-  const text = svg("text", { class: "sk-splash__seal-text", "font-size": "11.5", "font-weight": "800", "letter-spacing": "2.2" });
-  const tp = svg("textPath", { href: "#sk-seal-path", startOffset: "0" });
-  tp.textContent = "MODELIO • MODELIO •";
+  defs.append(
+    // disc: light at top fading to flat mid-gray at the horizontal midline (pad keeps the lower half flat)
+    stopGrad("sk-seal-disc", 23, 71, [["0", "rgb(216,216,216)"], ["1", "rgb(115,115,115)"]]),
+    // ring: flat mid-gray over the top half, light toward the bottom
+    stopGrad("sk-seal-ring", 0, 142, [["0", "rgb(115,115,115)"], ["0.5", "rgb(115,115,115)"], ["1", "rgb(220,220,220)"]]),
+    svg("path", { id: "sk-seal-path", d: "M71,14 a57,57 0 1,1 0,114 a57,57 0 1,1 0,-114" }));
+  const ring = svg("path", {
+    d: "M71,0 a71,71 0 1,1 0,142 a71,71 0 1,1 0,-142 Z M71,23 a48,48 0 1,0 0,96 a48,48 0 1,0 0,-96 Z",
+    "fill-rule": "evenodd", fill: "url(#sk-seal-ring)"
+  });
+  const disc = svg("circle", { cx: "71", cy: "71", r: "48", fill: "url(#sk-seal-disc)" });
+  const spin = svg("g", { class: "sk-splash__seal-spin" });
+  const text = svg("text", { class: "sk-splash__seal-text", "font-size": "13", "font-weight": "700", "letter-spacing": "1" });
+  const tp = svg("textPath", { href: "#sk-seal-path", startOffset: "0", textLength: "358", lengthAdjust: "spacing" });
+  tp.textContent = "MODELIO * MODELIO * MODELIO * MODELIO * ";
   text.append(tp);
-  s.append(defs,
-    svg("circle", { cx: "50", cy: "50", r: "48", fill: "url(#sk-seal-grad)" }),
-    svg("circle", { cx: "50", cy: "50", r: "47", fill: "none", stroke: "rgb(120,124,132)", "stroke-width": "1" }),
-    svg("circle", { cx: "50", cy: "50", r: "24", fill: "none", stroke: "rgb(120,124,132)", "stroke-width": "0.8" }),
-    svg("circle", { cx: "50", cy: "50", r: "48", fill: "url(#sk-seal-shine)" }),
-    text);
+  spin.append(text);
+  s.append(defs, ring, disc, spin);
   return s;
 }
 
