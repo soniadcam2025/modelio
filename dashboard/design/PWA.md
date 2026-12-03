@@ -45,8 +45,9 @@ time it is opened. The theme button has gone from the Overview header to match t
   signature.
 - After 5 wrong PINs the PIN is disabled. Fingerprint/face or the **account password** still work.
 - The password fallback posts once to the existing `/api/login` (same rate limit, same cookie). It is never stored.
-- If the PIN is forgotten, "Sign out and remove the lock" calls `/api/logout` and clears the lock. A full sign-in
-  is then needed.
+- If the PIN is forgotten, "Sign out and remove the lock" calls `/api/logout` and clears the lock only after the
+  server confirms the session ended, or `/api/me` says it is already gone. A network or server error leaves the
+  lock in place. A full sign-in is then needed.
 - The lock runs on cold start and when returning after the chosen time (immediately, 1, 5 or 15 minutes).
 
 **What it is:** a gate on opening the already-signed-in app on this phone.

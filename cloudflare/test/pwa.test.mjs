@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import worker, { SECURITY_HEADERS } from "../src/index.js";
 import { design as DESIGN_ASSETS } from "../src/assets.generated.js";
+import { sessionReleased } from "../../dashboard/design/pwa.js";
 import { makeD1 } from "./d1shim.mjs";
 
 const DESIGN = "https://tg.lovcamx.online";
@@ -115,6 +116,19 @@ test("phone home styles use only the phone tokens and stay inside the 820px bloc
   assert.match(block, /var\(--ph-grad\)/);
   assert.match(block, /\.home-greet\{font:700 22px/);
   assert.match(block, /\.glance-v\{font:700 24px/);
+});
+
+test("forgotten-PIN sign-out keeps the lock unless the server session is gone", () => {
+  assert.equal(sessionReleased(401), true, "session already invalid");
+  assert.equal(sessionReleased(200, 200), true, "logout confirmed");
+  assert.equal(sessionReleased(200, 401), true, "session expired between the two calls");
+  for (const [me, out] of [[200, 403], [200, 500], [200, 0], [500, 200], [0, 200], [503, undefined]]) {
+    assert.equal(sessionReleased(me, out), false, `me ${me} logout ${out}`);
+  }
+  const fn = pwaJs.slice(pwaJs.indexOf("async function resetPhone"), pwaJs.indexOf("// ---------- 3. push"));
+  assert.match(fn, /if \(!released\)/);
+  assert.ok(fn.indexOf("if (!released)") < fn.indexOf("localStorage.removeItem(LOCK_KEY)"), "the lock is removed only after release");
+  assert.equal(/the lock is still removed/.test(pwaJs), false);
 });
 
 test("the bundle includes the new phone files", () => {

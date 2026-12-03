@@ -269,17 +269,44 @@ export function showLock() {
   return lockOpen;
 }
 
-// Last resort if the PIN is forgotten: end the server session and forget this phone's lock. Signing in again needs
-// the full account sign-in, so this never opens the app by itself.
+// The lock lives only on this phone, but the session cookie is HttpOnly and stays valid until the server
+// revokes it. Drop the lock only when /api/me says the session is already gone, or /api/logout confirms it ended.
+export function sessionReleased(meStatus, logoutStatus) {
+  if (meStatus === 401) return true;
+  if (meStatus < 200 || meStatus >= 300) return false;
+  return logoutStatus === 401 || (logoutStatus >= 200 && logoutStatus < 300);
+}
+
+let signingOut = false;
+
+// Last resort if the PIN is forgotten: end the server session, then forget this phone's lock.
+// Signing in again needs the full account sign-in, so this never opens the app by itself.
 async function resetPhone() {
+  if (signingOut) return;
   if (!confirm("Sign out and remove the app lock from this phone? You will need to sign in again.")) return;
+  signingOut = true;
+  let released = false;
   try {
     const me = await fetch("/api/me", { credentials: "same-origin", headers: { Accept: "application/json" } });
-    if (me.ok) {
+    if (sessionReleased(me.status)) released = true;
+    else if (me.ok) {
       const { csrf } = await me.json();
-      await fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrf || "" } });
+      const out = await fetch("/api/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { Accept: "application/json", "X-CSRF-Token": csrf || "" },
+      });
+      released = sessionReleased(me.status, out.status);
     }
-  } catch { /* offline: the lock is still removed and the cookie expires on its own */ }
+  } catch { /* offline or a failed request: the cookie may still be valid */ }
+  if (!released) {
+    signingOut = false;
+    const text = "Sign-out did not finish. The lock stays on this phone until the server ends the session.";
+    const msg = document.querySelector(".lock-screen .lock-msg");
+    if (msg) msg.textContent = text;
+    else ui?.toast?.(text, true);
+    return;
+  }
   try { localStorage.removeItem(LOCK_KEY); } catch { /* ignore */ }
   location.replace("/");
 }
