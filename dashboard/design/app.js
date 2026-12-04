@@ -581,7 +581,7 @@ async function renderLogin(message, notice) {
     h("div", { class: "field" }, h("label", { for: "pw" }, "Password"), h("div", { class: "pw-wrap" }, pw, eye)),
     submit,
     withEmail && state.passwordReset ? h("button", { type: "button", class: "link center", onclick: () => renderForgot(email.value) }, "Forgot password?") : null,
-    withEmail ? h("button", { type: "button", class: "link center", onclick: () => { ob.step = 1; renderOnboarding(); } }, "New here? Create an account") : null);
+    withEmail ? h("button", { type: "button", class: "link center", onclick: () => { ob.step = 1; ob.s1Rose = false; renderOnboarding(); } }, "New here? Create an account") : null);
   loginFrame(err, form);
   ((prefill && pw) || email || pw).focus();
 }
@@ -617,9 +617,11 @@ function renderOnboarding(error, opts = {}) {
   let form, first;
   if (step === 1) {
     const email = h("input", { id: "ob-em", class: "inp" + (error ? " err" : ""), type: "email", autocomplete: "email", inputmode: "email", required: true, maxlength: 254,
-      placeholder: "Enter the email which you are using for Stripchat", value: ob.email });
+      placeholder: "enter your cam model ID", value: ob.email });
     first = email;
-    form = h("form", { class: "login-form ob-form" + glass, novalidate: true, onsubmit: (e) => {
+    const rise = !ob.s1Rose;
+    ob.s1Rose = true;
+    form = h("form", { class: "login-form ob-form" + glass + (rise ? " ob-rise" : ""), novalidate: true, onsubmit: (e) => {
       e.preventDefault();
       const v = email.value.trim();
       if (!OB_EMAIL.test(v)) return renderOnboarding(OB_MSG.invalid_email);

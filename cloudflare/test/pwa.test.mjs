@@ -180,7 +180,12 @@ test("the bundle includes the new phone files", () => {
 });
 
 test("onboarding: three screens with Boss's fields, a Sign in link, no auto sign-in, never sends app_metadata", () => {
-  assert.match(appJs, /placeholder: "Enter the email which you are using for Stripchat"/);
+  assert.match(appJs, /placeholder: "enter your cam model ID"/);
+  assert.equal(appJs.includes("Enter the email which you are using for Stripchat"), false);
+  assert.match(appJs, /rise \? " ob-rise" : ""/, "Screen 1 only adds the rise-up class on first show");
+  assert.match(css, /@keyframes ob-s1-rise\{from\{transform:translateY\(100vh\)\}to\{transform:none\}\}/);
+  assert.match(css, /\.login-form\.ob-form\.ob-rise\{animation:ob-s1-rise \.55s ease-in both\}/);
+  assert.equal(css.includes(".login-card.ob-rise"), false, "the desktop title card is not animated");
   for (const label of ['"Email id"', '"Enter your Name"', '"Age"', '"Gender"', '"Set Password"']) assert.ok(appJs.includes(`}, ${label})`), label);
   assert.match(appJs, /const OB_GENDERS = \[\["female", "Female"\], \["male", "Male"\], \["other", "Other"\]\];/);
   assert.match(appJs, /min: 18, max: 100/);
