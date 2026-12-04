@@ -33,7 +33,7 @@ export async function start({ lockNow = true } = {}) {
     started = true;
     whenLoaded(registerServiceWorker);
     addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferredInstall = e; paintSettings(); });
-    addEventListener("appinstalled", () => { deferredInstall = null; ui.toast("Shakhira Admin is on your home screen"); paintSettings(); });
+    addEventListener("appinstalled", () => { deferredInstall = null; ui.toast("Modelio is on your home screen"); paintSettings(); });
     document.addEventListener("visibilitychange", onVisibility);
     addEventListener("pageshow", (e) => { if (e.persisted && lockEnabled()) showLock(); });
     syncThemeColor();
@@ -124,8 +124,8 @@ async function platformAuthAvailable() {
 // unlocks this app on this phone. The public key is kept so each unlock signature can be checked.
 async function registerBiometric() {
   const cred = await navigator.credentials.create({ publicKey: {
-    rp: { name: "Shakhira Admin", id: location.hostname },
-    user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "shakhira-admin-phone", displayName: "Shakhira Admin (this phone)" },
+    rp: { name: "Modelio", id: location.hostname },
+    user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "shakhira-admin-phone", displayName: "Modelio (this phone)" },
     challenge: crypto.getRandomValues(new Uint8Array(32)),
     pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
     authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
@@ -205,8 +205,8 @@ export function showLock() {
       resolve(true);
     };
     const header = (sub) => [
-      h("span", { class: "home-logo lock-logo", "aria-hidden": "true" }, h("span", { class: "mark-letter" }, "S")),
-      h("h1", { class: "lock-title", id: "lock-h" }, "Shakhira Admin is locked"),
+      h("img", { class: "logo-tile lock", src: "/static/design/icons/modelio-symbol.png", alt: "", width: 64, height: 64, decoding: "async", draggable: "false" }),
+      h("h1", { class: "lock-title", id: "lock-h" }, "Modelio is locked"),
       h("p", { class: "lock-sub" }, sub)];
 
     const pinView = async () => {
@@ -330,7 +330,7 @@ async function enableAlerts() {
 }
 async function testAlert() {
   const reg = await navigator.serviceWorker.ready;
-  await reg.showNotification("Shakhira Admin", { body: "Test alert from this phone. Nothing was sent by the server.", icon: "/static/design/icons/icon-192.png", badge: "/static/design/icons/badge-96.png", tag: "sk-test" });
+  await reg.showNotification("Modelio", { body: "Test alert from this phone. Nothing was sent by the server.", icon: "/static/design/icons/icon-192.png", badge: "/static/design/icons/badge-96.png", tag: "sk-test" });
 }
 
 // ---------- More → This phone ----------
@@ -352,8 +352,8 @@ async function paintSettings() {
   // install
   const install = [];
   if (isStandalone()) install.push(row("download", "App installed", "Opened from your home screen", h("span", { class: "ph-pill good" }, "On")));
-  else if (deferredInstall) install.push(row("download", "Install app", "Opens full screen from your home screen, like an app."), h("div", { class: "pwa-actions" }, h("button", { type: "button", class: "btn btn-gold", onclick: promptInstall }, "Install Shakhira Admin")));
-  else if (isIOS()) install.push(row("download", "Add to Home Screen", null), h("p", { class: "pwa-note" }, "In Safari, tap Share, then Add to Home Screen. Open Shakhira Admin from the new icon."));
+  else if (deferredInstall) install.push(row("download", "Install app", "Opens full screen from your home screen, like an app."), h("div", { class: "pwa-actions" }, h("button", { type: "button", class: "btn btn-gold", onclick: promptInstall }, "Install Modelio")));
+  else if (isIOS()) install.push(row("download", "Add to Home Screen", null), h("p", { class: "pwa-note" }, "In Safari, tap Share, then Add to Home Screen. Open Modelio from the new icon."));
   else install.push(row("download", "Add to Home screen", null), h("p", { class: "pwa-note" }, "In Chrome, open the ⋮ menu and tap Install app (or Add to Home screen)."));
   blocks.push(h("section", { class: "card flush" }, h("div", { class: "ph-list" }, install)));
 

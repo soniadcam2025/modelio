@@ -18,6 +18,15 @@ function styleControl(tag, attrs) {
   return { ...attrs, class: (kind + (extra ? " " + extra : "")).trim() };
 }
 
+// Modelio app mark: the heart + corset symbol cut from the supplied logo. The image is the rounded tile itself.
+// Decorative (alt ""): the name "Modelio" is always written beside it, so it is never read or drawn twice.
+const LOGO_SYMBOL = "/static/design/icons/modelio-symbol.png";
+const LOGO_PX = { side: 42, lg: 64, home: 40 };
+function logoTile(kind) {
+  const n = LOGO_PX[kind] || 42;
+  return h("img", { class: "logo-tile " + kind, src: LOGO_SYMBOL, alt: "", width: n, height: n, decoding: "async", draggable: "false" });
+}
+
 function h(tag, attrs = {}, ...children) {
   attrs = styleControl(tag, attrs || {});
   const el = document.createElement(tag);
@@ -512,8 +521,8 @@ function sidePanel(active, open) {
   }
   return h("aside", { class: "side" + (open ? " open" : "") },
     h("div", { class: "side-head" },
-      h("a", { class: "brand", href: "#overview", "aria-label": "Shakhira Admin home" },
-        h("span", { class: "mark" }, "S"), h("span", {}, h("b", {}, "Shakhira"), h("span", {}, "Admin")))),
+      h("a", { class: "brand", href: "#overview", "aria-label": "Modelio home" },
+        logoTile("side"), h("span", {}, h("b", {}, "Modelio")))),
     h("div", { class: "side-body" },
       h("nav", { class: "nav", "aria-label": "Sections" }, items),
       h("div", { class: "side-foot" },
@@ -536,22 +545,25 @@ function toggleMenu() {
   paintBadges();
 }
 
-async function renderLogin(message) {
+async function renderLogin(message, notice) {
   if (state.authMode === undefined) {
     try { const hl = await api("/api/health"); state.authMode = hl.auth || "password"; state.passwordReset = !!hl.password_reset; } catch { state.authMode = "password"; }
   }
   const resetToken = (/^#reset=([a-f0-9]{64})$/.exec(location.hash || "") || [])[1];
   if (resetToken) return renderReset(resetToken);
   const withEmail = state.authMode === "supabase";
+  // First visit on this device (Supabase sign-in only): onboarding first. It always has a Sign in link.
+  if (withEmail && !message && !notice && !onboarded()) return renderOnboarding();
   const phone = isPhone();
-  const email = withEmail ? h("input", { id: "em", class: "inp" + (message ? " err" : ""), type: "email", autocomplete: "username", required: true, placeholder: "you@example.com" }) : null;
+  const prefill = state.loginPrefill || ""; state.loginPrefill = "";
+  const email = withEmail ? h("input", { id: "em", class: "inp" + (message ? " err" : ""), type: "email", autocomplete: "username", required: true, placeholder: "you@example.com", value: prefill }) : null;
   const pw = h("input", { id: "pw", class: "inp" + (message ? " err" : ""), type: "password", autocomplete: "current-password", required: true });
   const eye = h("button", { type: "button", class: "btn btn-sm btn-ghost btn-icon eye-btn", "aria-label": "Show password", onclick: () => {
     const show = pw.type === "password";
     pw.type = show ? "text" : "password";
     eye.setAttribute("aria-label", show ? "Hide password" : "Show password");
   } }, icon("eye"));
-  const err = message ? h("div", { class: "banner b-bad", role: "alert" }, message) : null;
+  const err = message ? h("div", { class: "banner b-bad", role: "alert" }, message) : notice ? h("div", { class: "banner b-ok", role: "status" }, notice) : null;
   let busy = false;
   const submit = h("button", { type: "submit", class: "btn btn-gold btn-lg w-full" }, "Sign in");
   const form = h("form", { class: "login-form" + (phone ? " glass" : ""), onsubmit: async (e) => {
@@ -562,24 +574,134 @@ async function renderLogin(message) {
     submit.replaceChildren(document.createTextNode("Signing in…"));
     try {
       const r = await api("/api/login", { method: "POST", body: withEmail ? { email: email.value, password: pw.value } : { password: pw.value } });
-      state.csrf = r.csrf; state.user = r.user; route();
+      markOnboarded(); state.csrf = r.csrf; state.user = r.user; route();
     } catch (ex) { renderLogin(ex.message); }
   } },
     withEmail ? h("div", { class: "field" }, h("label", { for: "em" }, "Email"), email) : null,
     h("div", { class: "field" }, h("label", { for: "pw" }, "Password"), h("div", { class: "pw-wrap" }, pw, eye)),
     submit,
-    withEmail && state.passwordReset ? h("button", { type: "button", class: "link center", onclick: () => renderForgot(email.value) }, "Forgot password?") : null);
+    withEmail && state.passwordReset ? h("button", { type: "button", class: "link center", onclick: () => renderForgot(email.value) }, "Forgot password?") : null,
+    withEmail ? h("button", { type: "button", class: "link center", onclick: () => { ob.step = 1; renderOnboarding(); } }, "New here? Create an account") : null);
   loginFrame(err, form);
-  (email || pw).focus();
+  ((prefill && pw) || email || pw).focus();
+}
+
+// ---------- Onboarding: first-time registration (Supabase sign-in only) ----------
+// Three short screens: 1 email, 2 name/age/gender, 3 password. Only POST /api/register; the server decides who is an
+// admin. The password is only in the screen-3 input and is never stored. Success lands on sign-in (no auto sign-in).
+const ONBOARD_KEY = "sk.onboarded";
+function onboarded() { try { return localStorage.getItem(ONBOARD_KEY) === "1"; } catch { return true; } }
+function markOnboarded() { try { localStorage.setItem(ONBOARD_KEY, "1"); } catch { /* private mode */ } }
+const OB_EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/i;
+const OB_GENDERS = [["female", "Female"], ["male", "Male"], ["other", "Other"]];
+const OB_MSG = {
+  invalid_email: "This email is not working. Check it and try again.",
+  email_exists: "This email is already registered. Sign in with your existing email ID and password.",
+  server: "Server issue. Please try again in a few minutes.",
+};
+const ob = { step: 1, email: "", name: "", age: "", gender: "" };
+
+function toSignIn(prefill, notice) { markOnboarded(); state.loginPrefill = prefill || ""; renderLogin(null, notice); }
+
+function renderOnboarding(error, opts = {}) {
+  const step = ob.step;
+  const glass = isPhone() ? " glass" : "";
+  const err = error ? h("div", { class: "banner b-bad" + (opts.toSignIn ? " ob-err" : ""), role: "alert" }, opts.toSignIn ? h("span", {}, error) : error,
+    opts.toSignIn ? h("button", { type: "button", class: "btn btn-gold w-full ob-signin-btn", onclick: () => toSignIn(ob.email) }, "Go to sign in") : null) : null;
+  const signIn = h("p", { class: "ob-have center" }, "Already have an account? ",
+    h("button", { type: "button", class: "link", onclick: () => toSignIn(ob.email) }, "Sign in"));
+  const dots = h("div", { class: "ob-steps", "aria-label": `Step ${step} of 3` },
+    [1, 2, 3].map((i) => h("span", { class: "ob-dot" + (i === step ? " on" : i < step ? " done" : ""), "aria-hidden": "true" })),
+    h("span", { class: "ob-step-lab" }, `Step ${step} of 3`));
+  const back = step > 1 ? h("button", { type: "button", class: "link center", onclick: () => { ob.step = step - 1; renderOnboarding(); } }, "Back") : null;
+  let form, first;
+  if (step === 1) {
+    const email = h("input", { id: "ob-em", class: "inp" + (error ? " err" : ""), type: "email", autocomplete: "email", inputmode: "email", required: true, maxlength: 254,
+      placeholder: "Enter the email which you are using for Stripchat", value: ob.email });
+    first = email;
+    form = h("form", { class: "login-form ob-form" + glass, novalidate: true, onsubmit: (e) => {
+      e.preventDefault();
+      const v = email.value.trim();
+      if (!OB_EMAIL.test(v)) return renderOnboarding(OB_MSG.invalid_email);
+      ob.email = v; ob.step = 2; renderOnboarding();
+    } }, dots,
+      h("div", { class: "field" }, h("label", { for: "ob-em" }, "Email id"), email),
+      h("button", { type: "submit", class: "btn btn-gold btn-lg w-full" }, "Continue"));
+  } else if (step === 2) {
+    const name = h("input", { id: "ob-nm", class: "inp", type: "text", autocomplete: "name", required: true, maxlength: 80, placeholder: "Enter your Name", value: ob.name });
+    const age = h("input", { id: "ob-ag", class: "inp", type: "number", inputmode: "numeric", min: 18, max: 100, step: 1, required: true, placeholder: "18 or older", value: ob.age });
+    let gender = ob.gender;
+    const seg = h("div", { class: "seg ob-gender", role: "radiogroup", "aria-labelledby": "ob-gd-l" },
+      OB_GENDERS.map(([v, l]) => h("button", { type: "button", role: "radio", "aria-checked": String(v === gender), class: v === gender ? "on" : "", "data-v": v, onclick: (e) => {
+        gender = v;
+        seg.querySelectorAll("button").forEach((b) => { const on = b.dataset.v === v; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
+        e.currentTarget.focus();
+      } }, l)));
+    first = name;
+    form = h("form", { class: "login-form ob-form" + glass, novalidate: true, onsubmit: (e) => {
+      e.preventDefault();
+      ob.name = name.value.replace(/\s+/g, " ").trim(); ob.age = age.value.trim(); ob.gender = gender;
+      if (!ob.name) return renderOnboarding("Enter your name.");
+      const n = Number(ob.age);
+      if (!Number.isInteger(n) || n < 18) return renderOnboarding("You must be 18 or older to register.");
+      if (n > 100) return renderOnboarding("Enter your real age.");
+      if (!ob.gender) return renderOnboarding("Choose your gender.");
+      ob.step = 3; renderOnboarding();
+    } }, dots,
+      h("div", { class: "field" }, h("label", { for: "ob-nm" }, "Enter your Name"), name),
+      h("div", { class: "field" }, h("label", { for: "ob-ag" }, "Age"), age),
+      h("div", { class: "field" }, h("span", { class: "ob-label", id: "ob-gd-l" }, "Gender"), seg),
+      h("button", { type: "submit", class: "btn btn-gold btn-lg w-full" }, "Continue"), back);
+  } else {
+    const pw = h("input", { id: "ob-pw", class: "inp" + (error ? " err" : ""), type: "password", autocomplete: "new-password", required: true, maxlength: 200 });
+    const eye = h("button", { type: "button", class: "btn btn-sm btn-ghost btn-icon eye-btn", "aria-label": "Show password", onclick: () => {
+      const show = pw.type === "password"; pw.type = show ? "text" : "password"; eye.setAttribute("aria-label", show ? "Hide password" : "Show password");
+    } }, icon("eye"));
+    const hint = h("span", { class: "hint" }, "At least 6 characters. Letters and numbers are fine.");
+    pw.addEventListener("input", () => { hint.textContent = strengthHint(pw.value) || "At least 6 characters. Letters and numbers are fine."; });
+    const submit = h("button", { type: "submit", class: "btn btn-gold btn-lg w-full" }, "Create account");
+    let busy = false;
+    first = pw;
+    form = h("form", { class: "login-form ob-form" + glass, novalidate: true, onsubmit: async (e) => {
+      e.preventDefault();
+      if (busy) return;
+      if (pw.value.length < 6) return renderOnboarding("Use at least 6 characters");
+      busy = true; submit.disabled = true; submit.replaceChildren(document.createTextNode("Creating account…"));
+      let res = null, data = {};
+      try {
+        res = await fetch("/api/register", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ email: ob.email, name: ob.name, age: Number(ob.age), gender: ob.gender, password: pw.value }) });
+        data = await res.json().catch(() => ({}));
+      } catch { res = null; }
+      pw.value = "";
+      if (res && res.ok) {
+        const email = ob.email;
+        Object.assign(ob, { step: 1, email: "", name: "", age: "", gender: "" });
+        return toSignIn(email, "Your account is ready. Sign in with your email ID and password.");
+      }
+      const code = data?.code || "";
+      if (code === "email_exists") { ob.step = 1; return renderOnboarding(OB_MSG.email_exists, { toSignIn: true }); }
+      if (code === "invalid_email") { ob.step = 1; return renderOnboarding(OB_MSG.invalid_email); }
+      if (["invalid_name", "invalid_age", "invalid_gender"].includes(code)) { ob.step = 2; return renderOnboarding(data.error); }
+      if (code === "weak_password" || (res && res.status === 429)) return renderOnboarding(data.error);
+      return renderOnboarding(OB_MSG.server);
+    } }, dots,
+      h("div", { class: "field" }, h("label", { for: "ob-pw" }, "Set Password"), h("div", { class: "pw-wrap" }, pw, eye)), hint,
+      submit, back);
+  }
+  form.append(signIn);
+  const subs = ["Create your Modelio account", "Tell us about you", "Set your password"];
+  loginFrame(err, form, subs[step - 1]);
+  first?.focus();
 }
 
 // Sign-in screen frame shared by sign-in, forgot password and reset password.
-function loginFrame(err, form) {
+function loginFrame(err, form, sub) {
   const phone = isPhone();
   const hero = h("div", { class: "login-hero" },
-    h("span", { class: "mark mark-lg" }, phone ? h("span", { class: "mark-letter" }, "S") : "S"),
-    h("h1", { class: "disp disp-xl" }, "Shakhira ", h("i", {}, "Admin")),
-    h("p", { class: "faint sm" }, phone ? "Sign in to manage your channel, group, VIP and bots." : "Control panel for your channel, group, VIP and bots."));
+    logoTile("lg"),
+    h("h1", { class: "disp disp-xl" }, "Modelio"),
+    h("p", { class: "faint sm" }, sub || (phone ? "Sign in here with your existing Stripchat email id" : "Control panel for your channel, group, VIP and bots.")));
   const note = h("p", { class: "faint xs center" }, "Times are shown in India time (IST). Sessions last 12 hours.");
   const card = phone
     ? h("div", { class: "shell-phone sk login-phone" },
@@ -661,7 +783,7 @@ function renderShell(active) {
       sidePanel(active),
       h("div", { class: "main" },
         h("header", { class: "top" },
-          h("div", {}, h("div", { class: "crumb" }, "Shakhira"), h("h1", {}, title)),
+          h("div", {}, h("div", { class: "crumb" }, "Modelio"), h("h1", {}, title)),
           h("div", { class: "spacer" }),
           h("div", { class: "clock", "aria-label": "India time" }, h("span", { class: "pip" }), h("b", { "data-clock": "" }, ""), h("span", {}, "IST"))),
         main)));
@@ -674,7 +796,7 @@ async function route() {
   state.menu = false;
   if (/^#reset=/.test(location.hash || "")) return renderLogin();
   if (!state.user) {
-    try { const me = await api("/api/me"); state.user = me.user; state.csrf = me.csrf; state.caps = me.capabilities || []; state.automation = me.automation; } catch { return renderLogin(); }
+    try { const me = await api("/api/me"); state.user = me.user; state.csrf = me.csrf; state.caps = me.capabilities || []; state.automation = me.automation; markOnboarded(); } catch { return renderLogin(); }
     if ((state.caps || []).includes("bots")) api("/api/bots").then((r) => { state.primaryBot = r.bots.find((b) => b.is_primary)?.username; }).catch(() => {});
   }
   if (state.caps === null) {
@@ -688,7 +810,7 @@ async function route() {
     if (!isPhone()) { location.hash = "#overview"; return; }
     const main = renderShell("menu");
     const phoneSlot = h("div", { class: "pwa-slot" });
-    put(main, h("p", { class: "sub" }, "Everything in Shakhira Admin, one tap away."), phoneMenuBody(), phoneSlot);
+    put(main, h("p", { class: "sub" }, "Everything in Modelio, one tap away."), phoneMenuBody(), phoneSlot);
     loadPhoneExtras().then((m) => m?.renderSettings(phoneSlot));
     refreshNavMeta();
     paintClock();
@@ -712,9 +834,9 @@ const HOME_VIEWS = [["model", "Model", "person"], ["telegram", "Telegram", "send
 function homeHeader() {
   return h("div", { class: "home-head" },
     h("h1", { class: "ph-sr" }, "Overview"),
-    h("a", { class: "home-brand", href: "#overview", "aria-label": "Shakhira Admin, Overview" },
-      h("span", { class: "home-logo", "aria-hidden": "true" }, h("span", { class: "mark-letter" }, "S")),
-      h("span", { class: "home-name" }, h("b", {}, "SHAKHIRA"), h("span", {}, "ADMIN"))),
+    h("a", { class: "home-brand", href: "#overview", "aria-label": "Modelio, Overview" },
+      logoTile("home"),
+      h("span", { class: "home-name" }, h("b", {}, "MODELIO"))),
     h("a", { class: "chip-btn menu-pill", href: "#menu" }, icon("menu"), "Menu"));
 }
 

@@ -15,6 +15,42 @@ const appJs = read("app.js");
 const pwaJs = read("pwa.js");
 const swSrc = read("sw.js");
 const css = read("styles.css");
+test("design UI uses the Modelio app name, not Shakhira Admin", () => {
+  assert.match(appJs, /"aria-label": "Modelio home"/);
+  assert.match(appJs, /h\("h1", \{ class: "disp disp-xl" \}, "Modelio"\)/);
+  assert.match(appJs, /h\("b", \{\}, "MODELIO"\)/);
+  assert.equal(appJs.includes("Shakhira Admin"), false);
+  assert.equal(pwaJs.includes("Shakhira Admin is locked"), false);
+  assert.match(pwaJs, /"Install Modelio"/);
+  assert.match(swSrc, /data\.title \|\| "Modelio"/);
+});
+
+test("sign-in: phone subtitle is the Stripchat line, desktop line is unchanged", () => {
+  assert.match(appJs, /phone \? "Sign in here with your existing Stripchat email id" : "Control panel for your channel, group, VIP and bots\."/);
+  assert.equal(appJs.includes("Sign in to manage your channel, group, VIP and bots."), false);
+});
+
+test("the Modelio logo replaces every letter-S app mark", () => {
+  assert.equal((appJs.match(/logoTile\("(side|lg|home)"\)/g) || []).length, 3, "sidebar, sign-in, phone home header");
+  assert.match(appJs, /LOGO_SYMBOL = "\/static\/design\/icons\/modelio-symbol\.png"/);
+  assert.match(pwaJs, /class: "logo-tile lock", src: "\/static\/design\/icons\/modelio-symbol\.png"/);
+  for (const src of [appJs, pwaJs]) {
+    assert.equal(src.includes("mark-letter"), false, "no letter-S mark left");
+    assert.equal(/h\("span", \{ class: "mark[^"]*" \}, "S"\)/.test(src), false);
+  }
+  assert.equal(css.includes("mark-letter"), false);
+  assert.match(css, /\.logo-tile\{[^}]*object-fit:contain/);
+  assert.match(css, /\.logo-tile\.lock\{width:64px;height:64px;border-radius:20px;/, "lock screen uses the same rounded-square tile as sign-in");
+  assert.match(swSrc, /icons\/modelio-symbol\.png/);
+});
+
+test("logo files are bundled, the full-size master is not", () => {
+  for (const key of ["/static/design/icons/modelio-symbol.png", "/static/design/icons/icon-192.png", "/static/design/icons/icon-512.png", "/static/design/icons/icon-maskable-512.png", "/static/design/icons/apple-touch-icon.png", "/static/design/icons/badge-96.png"]) {
+    assert.ok(DESIGN_ASSETS[key], key);
+  }
+  assert.equal(DESIGN_ASSETS["/static/design/icons/modelio-logo.png"], undefined, "master stays out of the Worker bundle");
+});
+
 const env = () => ({ DB: makeD1(), DASHBOARD_SECRET: "s".repeat(40) });
 const get = (origin, path) => worker.fetch(new Request(origin + path), env());
 
@@ -31,6 +67,9 @@ test("manifest and service worker are served from the root of the design host on
   assert.equal(man.status, 200);
   assert.match(man.headers.get("content-type"), /application\/manifest\+json/);
   const m = JSON.parse(await man.text());
+  assert.equal(m.name, "Modelio");
+  assert.equal(m.short_name, "Modelio");
+  assert.match(m.description, /^Modelio /);
   assert.equal(m.display, "standalone");
   assert.equal(m.scope, "/");
   assert.equal(m.background_color, "#050406");
@@ -53,6 +92,8 @@ test("manifest and service worker are served from the root of the design host on
 test("index.html links the manifest without inline script or style, and the CSP is unchanged", async () => {
   const page = await get(DESIGN, "/");
   const html = await page.text();
+  assert.match(html, /<title>Modelio<\/title>/);
+  assert.match(html, /apple-mobile-web-app-title" content="Modelio"/);
   assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest">/);
   assert.match(html, /apple-touch-icon/);
   assert.match(html, /name="theme-color" content="#050406"/);
@@ -136,4 +177,22 @@ test("the bundle includes the new phone files", () => {
     assert.ok(DESIGN_ASSETS[key], key);
   }
   assert.equal(DESIGN_ASSETS["/static/design/sw.js"], undefined, "service worker is not duplicated under /static/design");
+});
+
+test("onboarding: three screens with Boss's fields, a Sign in link, no auto sign-in, never sends app_metadata", () => {
+  assert.match(appJs, /placeholder: "Enter the email which you are using for Stripchat"/);
+  for (const label of ['"Email id"', '"Enter your Name"', '"Age"', '"Gender"', '"Set Password"']) assert.ok(appJs.includes(`}, ${label})`), label);
+  assert.match(appJs, /const OB_GENDERS = \[\["female", "Female"\], \["male", "Male"\], \["other", "Other"\]\];/);
+  assert.match(appJs, /min: 18, max: 100/);
+  assert.match(appJs, /if \(withEmail && !message && !notice && !onboarded\(\)\) return renderOnboarding\(\);/, "first visit only, Supabase sign-in only");
+  assert.match(appJs, /form\.append\(signIn\);/, "every onboarding screen links to sign-in");
+  assert.match(appJs, /body: JSON\.stringify\(\{ email: ob\.email, name: ob\.name, age: Number\(ob\.age\), gender: ob\.gender, password: pw\.value \}\)/);
+  const ob = appJs.slice(appJs.indexOf("// ---------- Onboarding"), appJs.indexOf("// Sign-in screen frame"));
+  assert.equal(ob.includes("app_metadata"), false);
+  assert.equal(ob.includes("/api/login"), false, "registering never signs in");
+  assert.match(ob, /return toSignIn\(email, "Your account is ready\. Sign in with your email ID and password\."\)/);
+  assert.match(ob, /This email is already registered\. Sign in with your existing email ID and password\./);
+  assert.match(ob, /This email is not working\. Check it and try again\./);
+  assert.match(ob, /Server issue\. Please try again in a few minutes\./);
+  assert.equal(/localStorage\.setItem\([^)]*pw|password\)/.test(ob), false, "the password is never stored");
 });

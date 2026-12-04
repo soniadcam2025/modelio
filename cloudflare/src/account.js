@@ -1,24 +1,30 @@
-// Admin Account (single admin). Uses the deployment's own sign-in provider, never a different one:
-// - Supabase Auth (production): the one user with app_metadata.shakhira_admin. Password changes go through the
+// Admin Account. Uses the deployment's own sign-in provider, never a different one:
+// - Supabase Auth (production): every user with app_metadata.shakhira_admin === true is a full admin. The account
+//   acted on is the one the session is bound to (src/auth.js: the Supabase user id is inside the signed session
+//   token). An unbound session (issued before binding existed) may only manage the account while there is exactly
+//   one admin; otherwise it is asked to sign in again. Password changes go through the
 //   admin API (app_metadata untouched); email changes go through Supabase's own verified email-change flow, so the
 //   old email keeps working until the new address is confirmed (no lock-out). With RESEND_API_KEY set, the
 //   Worker sends that confirmation itself through Resend (src/mail.js) and only after the link is opened sets the
 //   new email with the admin API, so Supabase's built-in mailer (project members only) is never used. Without the
 //   key, Supabase's own email-change flow is used as before.
-// - Forgot password (Supabase mode + Resend): a single-use, one-hour link emailed to the admin's current address.
-//   There is no sign-up/registration: only the existing admin user can ever be reset.
+// - Forgot password (Supabase mode + Resend): a single-use, one-hour link emailed to that admin's current address.
+//   Only an existing admin can be reset; forgot-password and email change never create or invite users.
+// - Registration (Supabase mode only, register()): creates a new admin through the admin API with the service key.
+//   app_metadata is set here, never taken from the request. No email is sent, and the password is never emailed,
+//   logged or audited.
 // - Password mode: a new PBKDF2 hash is stored in settings ("auth:password_hash") and takes precedence over the
 //   DASHBOARD_PASSWORD_HASH secret. There is no email login in this mode.
 // Every change needs the current password, is rate-limited (shared with sign-in), audited without secrets, and
 // signs out all other sessions ("auth:sessions_after").
-import { constantTimeEqual, hashPassword, verifyPassword } from "./auth.js";
+import { SESSIONS_AFTER, constantTimeEqual, hashPassword, sessionsAfterKey, verifyPassword } from "./auth.js";
 import { mailConfigured, sendMail } from "./mail.js";
 import { OpsError } from "./ops.js";
 
 export const PASSWORD_HASH_KEY = "auth:password_hash";
-export const SESSIONS_AFTER_KEY = "auth:sessions_after";
-export const EMAIL_CHANGE_KEY = "auth:email_change"; // { user_id, email, hash, expires } — only a hash of the link token
-export const PASSWORD_RESET_KEY = "auth:password_reset"; // { user_id, hash, expires }
+export const SESSIONS_AFTER_KEY = SESSIONS_AFTER;
+export const EMAIL_CHANGE_KEY = "auth:email_change"; // { entries: [{ user_id, email, hash, expires }] } — only hashes of link tokens
+export const PASSWORD_RESET_KEY = "auth:password_reset"; // { entries: [{ user_id, hash, expires }] }, one entry per admin
 export const EMAIL_CHANGE_SECONDS = 24 * 3600;
 export const PASSWORD_RESET_SECONDS = 3600;
 
@@ -28,13 +34,35 @@ export async function tokenHash(token) { return hexOf(await crypto.subtle.digest
 const mask = (email) => String(email).replace(/^(.).*(@.*)$/, "$1***$2");
 const httpsOrigin = (o) => (/^https:\/\/[^/\s]+$/.test(String(o || "")) ? String(o) : null);
 
-// A pending link (email change or password reset) if the token matches and hasn't expired; otherwise null.
+// Pending links (email change, password reset): one entry per admin. The old single-object format still reads.
+async function pendingEntries(ops, key) {
+  let p; try { p = JSON.parse((await ops.getSetting(key, "")) || "null"); } catch { p = null; }
+  if (!p) return [];
+  return (Array.isArray(p.entries) ? p.entries : (p.hash ? [p] : [])).filter((x) => x && x.user_id && x.hash);
+}
+async function savePending(ops, key, userId, entry, now) {
+  const keep = (await pendingEntries(ops, key)).filter((x) => x.user_id !== userId && Number(x.expires) > now);
+  if (entry) keep.push({ user_id: userId, ...entry });
+  await ops.setSetting(key, keep.length ? JSON.stringify({ entries: keep }) : "");
+}
+// A pending link if the token matches one entry and hasn't expired; otherwise null.
 async function readPending(ops, key, token, now) {
   if (!/^[a-f0-9]{64}$/.test(String(token || ""))) return null;
-  let p; try { p = JSON.parse((await ops.getSetting(key, "")) || "null"); } catch { p = null; }
-  if (!p || !p.hash || !(Number(p.expires) > now)) return null;
-  return constantTimeEqual(await tokenHash(token), p.hash) ? p : null;
+  const hash = await tokenHash(token);
+  return (await pendingEntries(ops, key)).find((x) => Number(x.expires) > now && constantTimeEqual(hash, x.hash)) || null;
 }
+
+// "Sign out all sessions" for one admin: that admin's bound sessions and every unbound (pre-binding) session.
+// With no user id (password mode), every session, as before.
+export async function resetSessionsFor(ops, userId, now) {
+  if (!userId) return ops.setSetting(SESSIONS_AFTER_KEY, String(now));
+  await ops.setSetting(sessionsAfterKey(userId), String(now));
+  await ops.setSetting(sessionsAfterKey(""), String(now));
+}
+
+export const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/i;
+export const GENDERS = Object.freeze({ female: "Female", male: "Male", other: "Other" });
+export const MIN_AGE = 18, MAX_AGE = 100;
 
 export function passwordProblem(pw, { email = "", current = "" } = {}) {
   const p = String(pw || "");
@@ -56,14 +84,32 @@ async function sb(env, path, { method = "GET", body, token } = {}, fetchImpl = f
 }
 
 export class AdminAccount {
-  constructor(env, ops, mode, fetchImpl = fetch) { this.env = env; this.ops = ops; this.mode = mode; this.fetch = fetchImpl; }
+  // userId: the Supabase user id the session is bound to ("" for an unbound session or password mode).
+  constructor(env, ops, mode, fetchImpl = fetch, userId = "") { this.env = env; this.ops = ops; this.mode = mode; this.fetch = fetchImpl; this.userId = String(userId || ""); }
 
-  async #adminUser() {
+  async #users() {
     const r = await sb(this.env, "/auth/v1/admin/users?per_page=1000", {}, this.fetch);
     if (!r.ok) throw new OpsError("Couldn't read the admin account from Supabase");
-    const admins = (r.data.users || []).filter((u) => u.app_metadata?.shakhira_admin === true);
-    if (admins.length !== 1) throw new OpsError(admins.length ? "More than one admin account exists; change it in Supabase instead" : "No admin account found");
-    return admins[0];
+    return r.data.users || [];
+  }
+  async #admins() { return (await this.#users()).filter((u) => u.app_metadata?.shakhira_admin === true); }
+
+  // The signed-in admin. Bound session: exactly that user, and only while it is still an admin.
+  // Unbound session: only when there is a single admin (the original behaviour); otherwise sign in again.
+  async #adminUser() {
+    const admins = await this.#admins();
+    if (this.userId) {
+      const u = admins.find((x) => x.id === this.userId);
+      if (!u) throw new OpsError("This account is no longer an admin. Sign out and sign in again");
+      return u;
+    }
+    if (admins.length === 1) return admins[0];
+    throw new OpsError(admins.length ? "Sign out and sign in again to manage your account" : "No admin account found");
+  }
+  async #adminById(id, message) {
+    const u = (await this.#admins()).find((x) => x.id === id);
+    if (!u) throw new LinkError(message);
+    return u;
   }
 
   // Signs in with the current password (proves it's you); returns the session for Supabase's own endpoints.
@@ -81,10 +127,11 @@ export class AdminAccount {
         note: "This deployment signs in with a password only (no email). Changing that would need a move to Supabase Auth." };
     }
     const u = await this.#adminUser();
-    let pending = null;
-    try { const p = JSON.parse((await this.ops.getSetting(EMAIL_CHANGE_KEY, "")) || "null"); if (p && p.user_id === u.id && Number(p.expires) > this.ops.now()) pending = p.email; } catch { /* none */ }
-    return { mode: "supabase", email: u.email, email_is_placeholder: PLACEHOLDER.test(String(u.email)), email_supported: true, pending_email: pending || u.new_email || null, email_confirmed: !!u.email_confirmed_at,
-      last_sign_in_at: u.last_sign_in_at || null, password_changed_at: last?.created_at ?? null, sessions_reset_at: sessionsAfter,
+    const mine = (await pendingEntries(this.ops, EMAIL_CHANGE_KEY)).find((p) => p.user_id === u.id && Number(p.expires) > this.ops.now());
+    const pending = mine?.email || null;
+    const own = Number(await this.ops.getSetting(sessionsAfterKey(u.id), "0")) || null;
+    return { mode: "supabase", email: u.email, name: u.user_metadata?.name || null, email_is_placeholder: PLACEHOLDER.test(String(u.email)), email_supported: true, pending_email: pending || u.new_email || null, email_confirmed: !!u.email_confirmed_at,
+      last_sign_in_at: u.last_sign_in_at || null, password_changed_at: last?.created_at ?? null, sessions_reset_at: Math.max(sessionsAfter || 0, own || 0) || null,
       mail_configured: mailConfigured(this.env), forgot_password: mailConfigured(this.env) };
   }
 
@@ -113,7 +160,7 @@ export class AdminAccount {
   async changeEmail({ current_password, new_email, redirect_to }, actor) {
     if (this.mode !== "supabase") throw new OpsError("This deployment has no email sign-in");
     const email = String(new_email || "").trim().toLowerCase();
-    if (!/^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/i.test(email) || PLACEHOLDER.test(email)) throw new OpsError("Enter a real email address you can open");
+    if (!EMAIL_RE.test(email) || PLACEHOLDER.test(email)) throw new OpsError("Enter a real email address you can open");
     const u = await this.#adminUser();
     if (email === String(u.email).toLowerCase()) throw new OpsError("That is already your email");
     const session = await this.#verify(u.email, String(current_password || ""));
@@ -147,14 +194,14 @@ export class AdminAccount {
     if (taken.ok && (taken.data.users || []).some((x) => x.id !== u.id && String(x.email || "").toLowerCase() === email))
       throw new OpsError("That email is already used by another Supabase account");
     const token = newLinkToken(), now = this.ops.now();
-    await this.ops.setSetting(EMAIL_CHANGE_KEY, JSON.stringify({ user_id: u.id, email, hash: await tokenHash(token), expires: now + EMAIL_CHANGE_SECONDS }));
+    await savePending(this.ops, EMAIL_CHANGE_KEY, u.id, { email, hash: await tokenHash(token), expires: now + EMAIL_CHANGE_SECONDS }, now);
     const link = `${origin}/account/confirm-email?token=${token}`;
     const sent = await sendMail(this.env, { to: email, subject: "Confirm your new admin email", title: "Confirm your new email",
       lines: ["Someone signed in to your Modelio admin dashboard asked to use this address as the sign-in email.",
         "Open the link below to confirm. Until you do, the current email keeps working. The link works once and expires in 24 hours."],
       button: { label: "Confirm new email", url: link }, footer: "If you didn't ask for this, ignore this email; nothing will change.", tag: "email_change_confirm" }, this.fetch);
     if (!sent.ok) {
-      await this.ops.setSetting(EMAIL_CHANGE_KEY, "");
+      await savePending(this.ops, EMAIL_CHANGE_KEY, u.id, null, now);
       await this.ops.audit(actor, "account_email_failed", sent.skipped ? "mail_not_configured" : `resend_${sent.status || "error"}`);
       throw new OpsError("Couldn't send the confirmation email. Try again in a few minutes");
     }
@@ -170,8 +217,7 @@ export class AdminAccount {
     const now = this.ops.now();
     const p = await readPending(this.ops, EMAIL_CHANGE_KEY, token, now);
     if (!p) throw new LinkError("This confirmation link is invalid or has expired. Request the change again from Admin account.");
-    const u = await this.#adminUser();
-    if (u.id !== p.user_id) throw new LinkError("This confirmation link is no longer valid.");
+    const u = await this.#adminById(p.user_id, "This confirmation link is no longer valid.");
     const old = u.email;
     const r = await sb(this.env, `/auth/v1/admin/users/${encodeURIComponent(u.id)}`, { method: "PUT", body: { email: p.email, email_confirm: true } }, this.fetch);
     if (!r.ok) {
@@ -180,7 +226,7 @@ export class AdminAccount {
       await this.ops.audit("email-link", "account_email_failed", `${why.code}`);
       throw new OpsError(why.message);
     }
-    await this.ops.setSetting(EMAIL_CHANGE_KEY, "");
+    await savePending(this.ops, EMAIL_CHANGE_KEY, u.id, null, now);
     await this.ops.audit("email-link", "account_email_changed", `sign-in email changed to ${mask(p.email)} (confirmed by link)`);
     await this.#notify(p.email, "Your admin email is confirmed", ["This address is now the sign-in email for your Modelio admin dashboard. Your password is unchanged.",
       "Admin alerts will be sent here from now on."], "email_changed");
@@ -189,18 +235,19 @@ export class AdminAccount {
     return { email: p.email };
   }
 
-  // Forgot password: emails a one-hour, single-use reset link to the admin's current email. Returns true only if
-  // `email` is the admin's address (the HTTP route answers the same either way). Never creates or invites users.
+  // Forgot password: emails a one-hour, single-use reset link to the matching admin's current email. matched is true
+  // only if `email` is an admin's address (the HTTP route answers the same either way). Never creates or invites users.
   async requestPasswordReset(email, origin) {
     if (this.mode !== "supabase" || !mailConfigured(this.env) || !httpsOrigin(origin)) return { matched: false, sent: false };
-    const u = await this.#adminUser();
-    if (!email || String(email).trim().toLowerCase() !== String(u.email).toLowerCase() || PLACEHOLDER.test(String(u.email))) return { matched: false, sent: false };
+    const want = String(email || "").trim().toLowerCase();
+    const u = want ? (await this.#admins()).find((x) => String(x.email || "").toLowerCase() === want) : null;
+    if (!u || PLACEHOLDER.test(String(u.email))) return { matched: false, sent: false };
     const now = this.ops.now();
-    // At most one reset email per 10 minutes, whoever asks.
-    const claim = await this.ops.run("INSERT INTO reminders_sent (key, sent_at) VALUES (?, ?) ON CONFLICT DO NOTHING", `pwreset:${Math.floor(now / 600)}`, now);
+    // At most one reset email per admin per 10 minutes, whoever asks.
+    const claim = await this.ops.run("INSERT INTO reminders_sent (key, sent_at) VALUES (?, ?) ON CONFLICT DO NOTHING", `pwreset:${u.id}:${Math.floor(now / 600)}`, now);
     if (claim?.meta?.changes !== 1) return { matched: true, sent: false, throttled: true };
     const token = newLinkToken();
-    await this.ops.setSetting(PASSWORD_RESET_KEY, JSON.stringify({ user_id: u.id, hash: await tokenHash(token), expires: now + PASSWORD_RESET_SECONDS }));
+    await savePending(this.ops, PASSWORD_RESET_KEY, u.id, { hash: await tokenHash(token), expires: now + PASSWORD_RESET_SECONDS }, now);
     const sent = await sendMail(this.env, { to: u.email, subject: "Reset your admin password", title: "Reset your password",
       lines: ["A password reset was requested for your Modelio admin dashboard.", "Open the link below to choose a new password. It works once and expires in 1 hour."],
       button: { label: "Choose a new password", url: `${origin}/#reset=${token}` },
@@ -216,18 +263,54 @@ export class AdminAccount {
     const now = this.ops.now();
     const p = await readPending(this.ops, PASSWORD_RESET_KEY, token, now);
     if (!p) throw new LinkError("This reset link is invalid or has expired. Ask for a new one from the sign-in screen.");
-    const u = await this.#adminUser();
-    if (u.id !== p.user_id) throw new LinkError("This reset link is no longer valid.");
+    const u = await this.#adminById(p.user_id, "This reset link is no longer valid.");
     const problem = passwordProblem(next, { email: u.email });
     if (problem) throw new OpsError(problem);
     const r = await sb(this.env, `/auth/v1/admin/users/${encodeURIComponent(u.id)}`, { method: "PUT", body: { password: next } }, this.fetch);
     if (!r.ok) { const why = supabaseReason(r); console.warn("account_reset_error", JSON.stringify({ status: r.status, code: why.code })); throw new OpsError(why.message); }
-    await this.ops.setSetting(PASSWORD_RESET_KEY, "");
-    await this.ops.setSetting(SESSIONS_AFTER_KEY, String(now)); // every existing session is signed out
-    await this.ops.audit("forgot-password", "account_password", "password reset by emailed link; all sessions signed out");
+    await savePending(this.ops, PASSWORD_RESET_KEY, u.id, null, now);
+    await resetSessionsFor(this.ops, u.id, now); // every session of this admin (and every unbound one) is signed out
+    await this.ops.audit("forgot-password", "account_password", "password reset by emailed link; that admin's sessions signed out");
     await this.#notify(u.email, "Your admin password was reset", ["The password for your Modelio admin dashboard was reset with an emailed link, and every signed-in browser was signed out.",
       "If this wasn't you, reset it again right away and tell your developer."], "password_reset_done");
     return { ok: true };
+  }
+
+  // Registration: a new full admin (app_metadata.shakhira_admin) created with the service key. Any valid email
+  // syntax is accepted (there is no way to check it is a Stripchat account). Throws RegisterError with a code.
+  async register({ email, name, age, gender, password }) {
+    if (this.mode !== "supabase") throw new RegisterError("unavailable", "Registration isn't available on this server.", 400);
+    const em = String(email ?? "").trim().toLowerCase();
+    if (em.length > 254 || !EMAIL_RE.test(em) || PLACEHOLDER.test(em)) throw new RegisterError("invalid_email", "This email is not working. Check it and try again.", 400);
+    const nm = String(name ?? "").replace(/\s+/g, " ").trim();
+    if (!nm || nm.length > 80 || /[\u0000-\u001f\u007f<>]/.test(nm)) throw new RegisterError("invalid_name", "Enter your name (up to 80 letters).", 400);
+    const ag = Number(age);
+    if (!Number.isInteger(ag) || ag < MIN_AGE) throw new RegisterError("invalid_age", "You must be 18 or older to register.", 400);
+    if (ag > MAX_AGE) throw new RegisterError("invalid_age", "Enter your real age.", 400);
+    const gd = String(gender ?? "").toLowerCase();
+    if (!Object.hasOwn(GENDERS, gd)) throw new RegisterError("invalid_gender", "Choose your gender.", 400);
+    const pw = String(password ?? "");
+    const problem = passwordProblem(pw, { email: em });
+    if (problem) throw new RegisterError("weak_password", problem, 400);
+    let users;
+    try { users = await this.#users(); } catch { throw new RegisterError("server", "Server issue. Please try again in a few minutes.", 503); }
+    const exists = "This email is already registered. Sign in with your existing email ID and password.";
+    if (users.some((u) => String(u.email || "").toLowerCase() === em)) throw new RegisterError("email_exists", exists, 409);
+    let r;
+    try {
+      r = await sb(this.env, "/auth/v1/admin/users", { method: "POST", body: { email: em, password: pw, email_confirm: true,
+        user_metadata: { name: nm, age: ag, gender: gd }, app_metadata: { shakhira_admin: true } } }, this.fetch);
+    } catch { throw new RegisterError("server", "Server issue. Please try again in a few minutes.", 503); }
+    if (!r.ok) {
+      const why = supabaseReason(r);
+      console.warn("register_error", JSON.stringify({ status: r.status, code: why.code })); // no address, no password
+      if (why.code === "email_exists" || r.status === 422 && /already/.test(String(r.data?.msg || r.data?.message || "").toLowerCase())) throw new RegisterError("email_exists", exists, 409);
+      if (why.code === "email_address_invalid" || why.code === "validation_failed") throw new RegisterError("invalid_email", "This email is not working. Check it and try again.", 400);
+      if (why.code === "weak_password") throw new RegisterError("weak_password", "Choose a stronger password.", 400);
+      throw new RegisterError("server", "Server issue. Please try again in a few minutes.", 503);
+    }
+    await this.ops.audit(mask(em), "account_register", "new admin registered (onboarding)");
+    return { ok: true, user_id: r.data?.id || r.data?.user?.id || null };
   }
 
   async verifyOnly(current_password) {
@@ -259,6 +342,7 @@ export function supabaseReason(r) {
   return { code, message: `Supabase refused the change (${code})` };
 }
 
+export class RegisterError extends OpsError { constructor(code, message, status) { super(message); this.code = code; this.status = status; } }
 export class AuthCheckError extends OpsError { constructor() { super("Current password is incorrect"); } }
 // A bad or expired emailed link (counts as a failed attempt for the rate limit).
 export class LinkError extends OpsError {}

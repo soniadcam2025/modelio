@@ -94,7 +94,7 @@ test("Supabase Auth login requires an admin flag set by the service key", async 
     const { email, password } = JSON.parse(init.body);
     const u = users[email];
     if (!u || u.pw !== password) return new Response("{}", { status: 400 });
-    return new Response(JSON.stringify({ user: { email, app_metadata: u.admin ? { shakhira_admin: true } : {} } }), { status: 200 });
+    return new Response(JSON.stringify({ user: { id: u.admin ? "u-owner" : "u-member", email, app_metadata: u.admin ? { shakhira_admin: true } : {} } }), { status: 200 });
   };
   try {
     const e = env({ AUTH_MODE: "supabase", SUPABASE_URL: "https://p.supabase.co" });

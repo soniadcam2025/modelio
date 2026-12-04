@@ -18,6 +18,8 @@ const BINARY = new Set(["woff2", "woff", "png"]);
 // Design files served from the site root instead of /static/design: the service worker must sit at "/" to control
 // the whole app, and the manifest is linked from there.
 const DESIGN_ROOT_FILES = new Set(["/sw.js", "/manifest.webmanifest"]);
+// Full-size logo master kept in the repo for regenerating icons. Nothing serves it, so it is not bundled into the Worker.
+const SOURCE_ONLY = new Set(["/icons/modelio-logo.png"]);
 
 function textAsset(body, type) { return { type, body }; }
 
@@ -30,6 +32,7 @@ function walk(dir, urlBase, into) {
       const ext = name.slice(name.lastIndexOf(".") + 1);
       const type = TYPES[ext];
       if (!type) continue;
+      if (SOURCE_ONLY.has(url)) continue;
       if (BINARY.has(ext)) into[url] = { type, encoding: "base64", body: readFileSync(abs).toString("base64") };
       else into[url] = textAsset(readFileSync(abs, "utf8"), type);
     }

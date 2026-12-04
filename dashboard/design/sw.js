@@ -20,6 +20,7 @@ const PRECACHE = [
   "/static/design/icons/splash-model.png",
   "/manifest.webmanifest",
   "/static/design/icons/icon-192.png",
+  "/static/design/icons/modelio-symbol.png",
 ];
 const NEVER = ["/api/", "/vc/", "/internal/"];
 
@@ -85,7 +86,7 @@ async function cacheFirst(req) {
 self.addEventListener("push", (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { data = { body: event.data ? event.data.text() : "" }; }
-  const title = String(data.title || "Shakhira Admin").slice(0, 80);
+  const title = String(data.title || "Modelio").slice(0, 80);
   const options = {
     body: String(data.body || "").slice(0, 240),
     icon: "/static/design/icons/icon-192.png",

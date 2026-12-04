@@ -54,6 +54,16 @@ async function hmacHex(secret, message) {
   return hex(await crypto.subtle.sign("HMAC", key, enc.encode(message)));
 }
 
+// A session token is "<expiry>.<nonce>.<sig>" (unbound, password mode and sessions issued before admins were
+// bound) or "<expiry>.<nonce>.<uid>.<sig>": bound to the Supabase Auth user id of the admin who signed in. The uid is
+// inside the HMAC, so it can't be swapped. Cut-offs ("sign out all sessions"):
+//   auth:sessions_after          every session (legacy, still honoured)
+//   auth:sessions_after:<uid>    that admin's bound sessions only
+//   auth:sessions_after:unbound  unbound sessions (moved forward whenever any admin's sessions are reset)
+export const SESSIONS_AFTER = "auth:sessions_after";
+export const sessionsAfterKey = (uid) => `${SESSIONS_AFTER}:${uid || "unbound"}`;
+const UID_RE = /^[A-Za-z0-9-]{1,64}$/;
+
 export class Sessions {
   constructor(secret, db, now = () => Math.floor(Date.now() / 1000)) {
     if (!secret || secret.length < 32) throw new Error("DASHBOARD_SECRET must be at least 32 characters");
@@ -62,33 +72,46 @@ export class Sessions {
     this.now = now;
   }
 
-  async issue(issuedAt = this.now()) {
+  async issue(issuedAt = this.now(), uid = "") {
     const nonce = b64(crypto.getRandomValues(new Uint8Array(16))).replace(/[^A-Za-z0-9]/g, "");
-    const message = `${issuedAt + SESSION_SECONDS}.${nonce}`;
+    const bound = uid && UID_RE.test(String(uid)) ? String(uid) : "";
+    const message = bound ? `${issuedAt + SESSION_SECONDS}.${nonce}.${bound}` : `${issuedAt + SESSION_SECONDS}.${nonce}`;
     return `${message}.${await hmacHex(this.secret, message)}`;
   }
 
-  async valid(token) {
-    if (!token || token.split(".").length !== 3) return false;
-    const [expiry, nonce, signature] = token.split(".");
-    if (!constantTimeEqual(signature, await hmacHex(this.secret, `${expiry}.${nonce}`))) return false;
-    if (!(Number(expiry) > this.now())) return false;
-    // Revoked (signed out) or issued before the last "sign out all sessions" (password change) → invalid.
-    // Two plain lookups (the same query shapes used everywhere else), run in parallel.
-    const [revoked, cutoff] = await Promise.all([
-      this.db.prepare("SELECT 1 FROM revoked_sessions WHERE nonce = ?").bind(nonce).first(),
-      this.db.prepare("SELECT value FROM settings WHERE key = ?").bind("auth:sessions_after").first(),
-    ]);
-    if (revoked) return false;
-    const issuedAt = Number(expiry) - SESSION_SECONDS;
-    return !(cutoff?.value && issuedAt <= Number(cutoff.value));
+  static parts(token) {
+    const p = String(token || "").split(".");
+    if (p.length === 3) return { expiry: p[0], nonce: p[1], uid: "", signature: p[2], message: `${p[0]}.${p[1]}` };
+    if (p.length === 4 && UID_RE.test(p[2])) return { expiry: p[0], nonce: p[1], uid: p[2], signature: p[3], message: `${p[0]}.${p[1]}.${p[2]}` };
+    return null;
   }
 
+  // The session's identity ({ uid } — uid "" when unbound), or null when the token is not valid.
+  async read(token) {
+    const s = Sessions.parts(token);
+    if (!s) return null;
+    if (!constantTimeEqual(s.signature, await hmacHex(this.secret, s.message))) return null;
+    if (!(Number(s.expiry) > this.now())) return null;
+    // Revoked (signed out) or issued before a "sign out all sessions" cut-off (password change) → invalid.
+    const setting = (key) => this.db.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first();
+    const [revoked, all, mine] = await Promise.all([
+      this.db.prepare("SELECT 1 FROM revoked_sessions WHERE nonce = ?").bind(s.nonce).first(),
+      setting(SESSIONS_AFTER),
+      setting(sessionsAfterKey(s.uid)),
+    ]);
+    if (revoked) return null;
+    const issuedAt = Number(s.expiry) - SESSION_SECONDS;
+    for (const cutoff of [all, mine]) if (cutoff?.value && issuedAt <= Number(cutoff.value)) return null;
+    return { uid: s.uid };
+  }
+
+  async valid(token) { return !!(await this.read(token)); }
+
   async revoke(token) {
-    if (!token || token.split(".").length !== 3) return;
-    const [expiry, nonce] = token.split(".");
+    const s = Sessions.parts(token);
+    if (!s) return;
     await this.db.prepare("INSERT INTO revoked_sessions (nonce, expires_at) VALUES (?, ?) ON CONFLICT DO NOTHING")
-      .bind(nonce, Number(expiry) || this.now()).run();
+      .bind(s.nonce, Number(s.expiry) || this.now()).run();
   }
 
   async csrfFor(token) {

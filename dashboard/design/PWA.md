@@ -8,13 +8,13 @@ session cookie, password rules and APIs are unchanged. `.md` files are not bundl
 
 | File | Change |
 | --- | --- |
-| `dashboard/design/app.js` | Phone Overview header (logo, SHAKHIRA ADMIN, Menu). **Model** (default) / **Telegram** switch. Model = demo-data home. Telegram = the existing phone Overview, unchanged. Loads `pwa.js` at phone width only. More page gets a "This phone" section. |
+| `dashboard/design/app.js` | Phone Overview header (logo, MODELIO, Menu). **Model** (default) / **Telegram** switch. Model = demo-data home. Telegram = the existing phone Overview, unchanged. Loads `pwa.js` at phone width only. More page gets a "This phone" section. |
 | `dashboard/design/styles.css` | Home, lock screen and "This phone" styles, inside the existing `@media (max-width:820px)` phone block, using the `--ph-*` tokens only. |
 | `dashboard/design/index.html` | Manifest, icons, theme-color (dark/light), iOS home-screen meta. No inline script or style. |
 | `dashboard/design/pwa.js` (new) | Service worker registration, install prompt + iOS hint, app lock, push scaffolding. |
 | `dashboard/design/sw.js` (new) | Served at `/sw.js`. Caches the shell and `/static/design/*`. Never `/api/*`. Push and notification-click handlers. |
 | `dashboard/design/manifest.webmanifest` (new) | Served at `/manifest.webmanifest`. Standalone, portrait, `#050406` splash. |
-| `dashboard/design/icons/*` (new) | 192, 512, maskable 512, Apple 180 and the notification badge. |
+| `dashboard/design/icons/*` (new) | 192, 512, maskable 512, Apple 180 and the notification badge, all cut from the Modelio logo. `modelio-logo.png` is the full-size master (not bundled); `modelio-symbol.png` is the heart + corset used for the in-app tiles. |
 | `cloudflare/build.mjs` | Bundles `.png` and `.webmanifest`, serves `sw.js` and the manifest from `/`, stamps `sw.js` with a hash of the bundle. |
 | `cloudflare/src/index.js` | `/sw.js` and `/manifest.webmanifest` sent with `Cache-Control: no-cache` (like `/`). |
 | `cloudflare/test/pwa.test.mjs` (new) | Tests for host isolation, caching rules, no secrets, Model/Telegram wiring and the unchanged tab bar. |
@@ -31,7 +31,7 @@ time it is opened. The theme button has gone from the Overview header to match t
 ## Install
 
 - **Android Chrome:** the browser offers install once the manifest, service worker and HTTPS are in place. When
-  `beforeinstallprompt` fires, **More → This phone → Install Shakhira Admin** shows. Otherwise the hint
+  `beforeinstallprompt` fires, **More → This phone → Install Modelio** shows. Otherwise the hint
   "⋮ → Install app" is shown.
 - **iPhone (Safari):** shows "Share → Add to Home Screen". There is no install prompt on iOS.
 - The splash uses `background_color #050406` with the icon. The browser bar follows the in-app theme.
@@ -109,3 +109,12 @@ against. In a shallow clone it fails before and after this change.
 Phones (max-width 820px) show `splash.js` + `splash.css` over the booting app (photo zoom-out, silver seal, red bar); desktop loads neither. Progress = photo bytes 45% + styles/fonts 15% + pwa.js 15% + first UI mounted 25%; it always finishes (8s cap).
 To swap the photo, replace `dashboard/design/icons/splash-model.png` (portrait, face upper-left) or change `SPLASH_PHOTO_URL` in `splash.js`; for a quick local try set localStorage `sk-splash-photo` to a `/path`, `data:image/` or `blob:` URL.
 Screenshot hook (localhost/127.0.0.1 only): `/?splash=hold&p=0.5` freezes the splash at 50% and never dismisses it.
+
+## Onboarding (first visit, Supabase sign-in only)
+
+On a device that has never signed in (`localStorage["sk.onboarded"]` unset), the sign-in screen is replaced by three
+screens: **Email id** → **Enter your Name / Age / Gender** → **Set Password**. Every screen has **Already have an account?
+Sign in**. Registering calls `POST /api/register` only; on success the app goes to sign-in with the email filled in
+(it never signs in by itself). Signing in, opening the app while signed in, or tapping Sign in marks the device as
+onboarded. Gender choices: Female, Male, Other. Age 18 to 100. Password: at least 6 characters (letters and numbers
+are fine). Any valid email is accepted; the Worker can't check that it is a Stripchat account.
