@@ -178,3 +178,21 @@ test("the bundle includes the new phone files", () => {
   }
   assert.equal(DESIGN_ASSETS["/static/design/sw.js"], undefined, "service worker is not duplicated under /static/design");
 });
+
+test("onboarding: three screens with Boss's fields, a Sign in link, no auto sign-in, never sends app_metadata", () => {
+  assert.match(appJs, /placeholder: "Enter the email which you are using for Stripchat"/);
+  for (const label of ['"Email id"', '"Enter your Name"', '"Age"', '"Gender"', '"Set Password"']) assert.ok(appJs.includes(`}, ${label})`), label);
+  assert.match(appJs, /const OB_GENDERS = \[\["female", "Female"\], \["male", "Male"\], \["other", "Other"\]\];/);
+  assert.match(appJs, /min: 18, max: 100/);
+  assert.match(appJs, /if \(withEmail && !message && !notice && !onboarded\(\)\) return renderOnboarding\(\);/, "first visit only, Supabase sign-in only");
+  assert.match(appJs, /form\.append\(signIn\);/, "every onboarding screen links to sign-in");
+  assert.match(appJs, /body: JSON\.stringify\(\{ email: ob\.email, name: ob\.name, age: Number\(ob\.age\), gender: ob\.gender, password: pw\.value \}\)/);
+  const ob = appJs.slice(appJs.indexOf("// ---------- Onboarding"), appJs.indexOf("// Sign-in screen frame"));
+  assert.equal(ob.includes("app_metadata"), false);
+  assert.equal(ob.includes("/api/login"), false, "registering never signs in");
+  assert.match(ob, /return toSignIn\(email, "Your account is ready\. Sign in with your email ID and password\."\)/);
+  assert.match(ob, /This email is already registered\. Sign in with your existing email ID and password\./);
+  assert.match(ob, /This email is not working\. Check it and try again\./);
+  assert.match(ob, /Server issue\. Please try again in a few minutes\./);
+  assert.equal(/localStorage\.setItem\([^)]*pw|password\)/.test(ob), false, "the password is never stored");
+});

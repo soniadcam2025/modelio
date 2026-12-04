@@ -1,5 +1,5 @@
 // Transactional email through Resend (https://resend.com), sent by the Worker itself.
-// Used for the admin's own mail only: email-change confirmation, password-reset links and admin alerts.
+// Used for admins' own mail only: email-change confirmation, password-reset links and owner alerts. Never a password.
 // The API key is the Worker secret RESEND_API_KEY (sending-only). Without it nothing is sent: the call is logged
 // and returns { ok: false, skipped: true }, so sign-in and every other feature keep working.
 // Logs never contain the key, addresses, links or tokens.
@@ -50,8 +50,9 @@ export async function sendMail(env, { to, subject, title, lines = [], button = n
   }
 }
 
-// The single admin's current email (Supabase Auth user with app_metadata.shakhira_admin), or null.
-// Placeholder addresses (.invalid, example.com, …) can't receive mail, so they count as none.
+// The owner admin's current email, or null: the earliest-created Supabase Auth user with app_metadata.shakhira_admin
+// (the original admin; admins added by registration never receive the alerts). Placeholder addresses (.invalid,
+// example.com, …) can't receive mail, so they count as none.
 export async function adminEmail(env, fetchImpl = fetch) {
   if (!env?.SUPABASE_URL || !env?.SUPABASE_SECRET_KEY) return null;
   try {
@@ -59,7 +60,8 @@ export async function adminEmail(env, fetchImpl = fetch) {
       headers: { apikey: env.SUPABASE_SECRET_KEY, authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` } });
     if (!res.ok) return null;
     const admins = ((await res.json()).users || []).filter((u) => u.app_metadata?.shakhira_admin === true);
-    const email = admins.length === 1 ? String(admins[0].email || "") : "";
+    const owner = admins.slice().sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")) || String(a.id).localeCompare(String(b.id)))[0];
+    const email = owner ? String(owner.email || "") : "";
     return email && !PLACEHOLDER_RE.test(email) ? email : null;
   } catch { return null; }
 }

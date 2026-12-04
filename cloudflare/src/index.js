@@ -11,7 +11,7 @@ import { FEATURES, JOIN_POLICIES, Ops, OpsError, TARGETS } from "./ops.js";
 import { queueManualAutoPost, readAutopost, runCycle, sendItem, sendQueuedItem } from "./scheduler.js";
 import { SendOnlyTelegram } from "./telegram.js";
 import { bookingSummary, handleVcHostJoin, handleVcHostJoinById, handleVcJoin, handleVcWebhook, listBookings, loadVcConfig, refundBooking, registerVcWebhook, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, vcClient } from "./videocall.js";
-import { AdminAccount, AuthCheckError, LinkError, PASSWORD_HASH_KEY, SESSIONS_AFTER_KEY } from "./account.js";
+import { AdminAccount, AuthCheckError, LinkError, PASSWORD_HASH_KEY, RegisterError, resetSessionsFor } from "./account.js";
 import { emailAlert, mailConfigured } from "./mail.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
@@ -176,19 +176,19 @@ function routes() {
     const client = clientAddress(c.request);
     if (await c.limiter.blocked(client)) return err("Too many attempts. Wait 15 minutes.", 429);
     const b = await body(c.request);
-    let who = c.config.adminName;
+    let who = c.config.adminName, uid = "";
     if (authMode(c.env) === "supabase") {
       const email = String(b.email ?? "").trim().toLowerCase().slice(0, 200);
       const user = email ? await supabaseSignIn(c.env, email, String(b.password ?? "").slice(0, 200)) : null;
-      if (!user) { await c.limiter.failed(client); return err("Wrong email or password", 401); }
-      who = email;
+      if (!user || !user.id) { await c.limiter.failed(client); return err("Wrong email or password", 401); }
+      who = email; uid = String(user.id); // the session is bound to this admin's Supabase user id
     } else if (!(await verifyPassword(String(b.password ?? ""), (await c.ops.getSetting(PASSWORD_HASH_KEY)) || c.env.DASHBOARD_PASSWORD_HASH || ""))) {
       await c.limiter.failed(client);
       return err("Wrong password", 401);
     }
     await c.limiter.succeeded(client);
     await c.ops.audit(who, "login", `from ${client}`);
-    const token = await c.sessions.issue();
+    const token = await c.sessions.issue(undefined, uid);
     const res = json({ user: c.config.adminName, csrf: await c.sessions.csrfFor(token) });
     res.headers.set("Set-Cookie", `${SESSION_COOKIE}=${token}; Max-Age=43200; Path=/; HttpOnly; Secure; SameSite=Strict`);
     return res;
@@ -203,7 +203,10 @@ function routes() {
     const client = clientAddress(c.request);
     if (await c.limiter.blocked(client)) throw new OpsError("Too many attempts. Wait 15 minutes.");
     let ok;
-    if (authMode(c.env) === "supabase") ok = !!(await supabaseSignIn(c.env, String(b.email || "").trim().toLowerCase(), String(b.password || "")));
+    if (authMode(c.env) === "supabase") {
+      const user = await supabaseSignIn(c.env, String(b.email || "").trim().toLowerCase(), String(b.password || ""));
+      ok = !!user && (!c.userId || String(user.id) === c.userId); // the signed-in admin's own credentials
+    }
     else ok = await verifyPassword(String(b.password || ""), (await c.ops.getSetting(PASSWORD_HASH_KEY)) || c.env.DASHBOARD_PASSWORD_HASH || "");
     if (!ok) { await c.limiter.failed(client); throw new OpsError("Password check failed: enter your sign-in email and password again"); }
   };
@@ -211,27 +214,50 @@ function routes() {
     if (!c.env.CREDENTIALS_KEY) throw new OpsError("Credential storage is not set up on this Worker (CREDENTIALS_KEY secret missing)");
     return new BotStore(c.ops, c.env, { botUsername: c.config.botUsername });
   };
-  // ---- Admin Account (single admin; the deployment's own sign-in provider). Current password always required. ----
-  const account = (c) => new AdminAccount(c.env, c.ops, authMode(c.env));
+  // ---- Admin Account (the signed-in admin: c.userId from the bound session). Current password always required. ----
+  const account = (c) => new AdminAccount(c.env, c.ops, authMode(c.env), undefined, c.userId || "");
   const sensitive = async (c, fn) => {
     const client = clientAddress(c.request);
     if (await c.limiter.blocked(client)) throw new OpsError("Too many attempts. Wait 15 minutes.");
     try { return await fn(); }
     catch (e) { if (e instanceof AuthCheckError) await c.limiter.failed(client); throw e; }
   };
-  // Signs out every other session: sessions issued before now stop working; this browser gets a fresh one.
+  // Signs out the signed-in admin's other sessions (and every unbound one); this browser gets a fresh one.
   const resetSessions = async (c, payload) => {
     const now = c.ops.now();
-    await c.ops.setSetting(SESSIONS_AFTER_KEY, String(now));
+    await resetSessionsFor(c.ops, c.userId || "", now);
     await c.sessions.revoke(c.token);
-    const token = await c.sessions.issue(now + 1); // issued after the cut-off, so only this browser stays signed in
+    const token = await c.sessions.issue(now + 1, c.userId || ""); // issued after the cut-off, so only this browser stays signed in
     const res = json({ ...payload, csrf: await c.sessions.csrfFor(token) });
     res.headers.set("Set-Cookie", `${SESSION_COOKIE}=${token}; Max-Age=43200; Path=/; HttpOnly; Secure; SameSite=Strict`);
     return res;
   };
   add("GET", "/api/account", async (c) => json(await account(c).view()));
-  // Forgot password (no session). Same answer whether or not the email is the admin's; a wrong email counts as a
-  // failed sign-in for the rate limit. Only the existing admin can be reset: there is no sign-up.
+  // Registration (onboarding, no session; Supabase mode only). Creates a full admin with the service key; the request
+  // can't set app_metadata. At most 3 per address and 20 overall per hour (kept apart from the sign-in limiter so it
+  // can't lock admins out). Never signs in, never emails. The password is never logged, audited or returned.
+  add("POST", "/api/register", async (c) => {
+    const now = c.ops.now(), hour = Math.floor(now / 3600), client = clientAddress(c.request);
+    const claim = async (prefix, max) => {
+      for (let i = 0; i < max; i++) {
+        const r = await c.ops.run("INSERT INTO reminders_sent (key, sent_at) VALUES (?, ?) ON CONFLICT DO NOTHING", `register:${prefix}:${hour}:${i}`, now);
+        if (r?.meta?.changes === 1) return true;
+      }
+      return false;
+    };
+    const b = await body(c.request);
+    try {
+      if (!(await claim(client, 3)) || !(await claim("all", 20))) return err("Too many sign-ups right now. Wait an hour and try again.", 429);
+      const r = await account(c).register({ email: b.email, name: b.name, age: b.age, gender: b.gender, password: b.password });
+      return json({ ok: true, message: "Your account is ready. Sign in with your email ID and password.", user_id: r.user_id });
+    } catch (e) {
+      if (e instanceof RegisterError) return json({ error: e.message, code: e.code }, e.status || 400);
+      console.warn("register_error", e instanceof Error ? e.message.slice(0, 120) : "error");
+      return json({ error: "Server issue. Please try again in a few minutes.", code: "server" }, 503);
+    }
+  }, { auth: false });
+  // Forgot password (no session). Same answer whether or not the email is an admin's; a wrong email counts as a
+  // failed sign-in for the rate limit. Only an existing admin can be reset; this never creates users.
   add("POST", "/api/password/forgot", async (c) => {
     const client = clientAddress(c.request);
     if (await c.limiter.blocked(client)) return err("Too many attempts. Wait 15 minutes.", 429);
@@ -604,11 +630,13 @@ export async function handleApi(request, env, now = () => Math.floor(Date.now() 
   const config = loadConfig(env);
   let sessions, db;
   try { db = getDB(env); sessions = new Sessions(env.DASHBOARD_SECRET, db, now); } catch (e) { return err("Dashboard is not configured: " + e.message, 503); }
-  const c = { request, env, url, config, sessions, limiter: new LoginLimiter(db, now), ops: new Ops(db, now), actor: config.adminName, token: null };
+  const c = { request, env, url, config, sessions, limiter: new LoginLimiter(db, now), ops: new Ops(db, now), actor: config.adminName, token: null, userId: "" };
   try { c.env = await effectiveEnv(env, c.ops); c.config = loadConfig(c.env); } catch { /* the database check in /api/health reports problems */ }
   if (route.auth) {
     c.token = readCookie(request, SESSION_COOKIE);
-    if (!(await sessions.valid(c.token))) return err("Please sign in", 401);
+    const session = await sessions.read(c.token);
+    if (!session) return err("Please sign in", 401);
+    c.userId = session.uid; // "" = unbound (password mode or a pre-binding session)
     if (!["GET", "HEAD"].includes(request.method)) {
       const sent = request.headers.get("x-csrf-token") || "";
       if (!sent || sent !== (await sessions.csrfFor(c.token))) return err("Security check failed; reload the page", 403);

@@ -109,3 +109,12 @@ against. In a shallow clone it fails before and after this change.
 Phones (max-width 820px) show `splash.js` + `splash.css` over the booting app (photo zoom-out, silver seal, red bar); desktop loads neither. Progress = photo bytes 45% + styles/fonts 15% + pwa.js 15% + first UI mounted 25%; it always finishes (8s cap).
 To swap the photo, replace `dashboard/design/icons/splash-model.png` (portrait, face upper-left) or change `SPLASH_PHOTO_URL` in `splash.js`; for a quick local try set localStorage `sk-splash-photo` to a `/path`, `data:image/` or `blob:` URL.
 Screenshot hook (localhost/127.0.0.1 only): `/?splash=hold&p=0.5` freezes the splash at 50% and never dismisses it.
+
+## Onboarding (first visit, Supabase sign-in only)
+
+On a device that has never signed in (`localStorage["sk.onboarded"]` unset), the sign-in screen is replaced by three
+screens: **Email id** → **Enter your Name / Age / Gender** → **Set Password**. Every screen has **Already have an account?
+Sign in**. Registering calls `POST /api/register` only; on success the app goes to sign-in with the email filled in
+(it never signs in by itself). Signing in, opening the app while signed in, or tapping Sign in marks the device as
+onboarded. Gender choices: Female, Male, Other. Age 18 to 100. Password: at least 6 characters (letters and numbers
+are fine). Any valid email is accepted; the Worker can't check that it is a Stripchat account.
