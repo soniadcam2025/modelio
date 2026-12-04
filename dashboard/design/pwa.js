@@ -205,7 +205,7 @@ export function showLock() {
       resolve(true);
     };
     const header = (sub) => [
-      h("span", { class: "home-logo lock-logo", "aria-hidden": "true" }, h("span", { class: "mark-letter" }, "S")),
+      h("img", { class: "logo-tile lock", src: "/static/design/icons/modelio-symbol.png", alt: "", width: 64, height: 64, decoding: "async", draggable: "false" }),
       h("h1", { class: "lock-title", id: "lock-h" }, "Modelio is locked"),
       h("p", { class: "lock-sub" }, sub)];
 

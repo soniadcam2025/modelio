@@ -14,7 +14,7 @@ session cookie, password rules and APIs are unchanged. `.md` files are not bundl
 | `dashboard/design/pwa.js` (new) | Service worker registration, install prompt + iOS hint, app lock, push scaffolding. |
 | `dashboard/design/sw.js` (new) | Served at `/sw.js`. Caches the shell and `/static/design/*`. Never `/api/*`. Push and notification-click handlers. |
 | `dashboard/design/manifest.webmanifest` (new) | Served at `/manifest.webmanifest`. Standalone, portrait, `#050406` splash. |
-| `dashboard/design/icons/*` (new) | 192, 512, maskable 512, Apple 180 and the notification badge. |
+| `dashboard/design/icons/*` (new) | 192, 512, maskable 512, Apple 180 and the notification badge, all cut from the Modelio logo. `modelio-logo.png` is the full-size master (not bundled); `modelio-symbol.png` is the heart + corset used for the in-app tiles. |
 | `cloudflare/build.mjs` | Bundles `.png` and `.webmanifest`, serves `sw.js` and the manifest from `/`, stamps `sw.js` with a hash of the bundle. |
 | `cloudflare/src/index.js` | `/sw.js` and `/manifest.webmanifest` sent with `Cache-Control: no-cache` (like `/`). |
 | `cloudflare/test/pwa.test.mjs` (new) | Tests for host isolation, caching rules, no secrets, Model/Telegram wiring and the unchanged tab bar. |

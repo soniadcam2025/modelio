@@ -20,6 +20,7 @@ const PRECACHE = [
   "/static/design/icons/splash-model.png",
   "/manifest.webmanifest",
   "/static/design/icons/icon-192.png",
+  "/static/design/icons/modelio-symbol.png",
 ];
 const NEVER = ["/api/", "/vc/", "/internal/"];
 

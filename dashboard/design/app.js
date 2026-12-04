@@ -18,6 +18,15 @@ function styleControl(tag, attrs) {
   return { ...attrs, class: (kind + (extra ? " " + extra : "")).trim() };
 }
 
+// Modelio app mark: the heart + corset symbol cut from the supplied logo. The image is the rounded tile itself.
+// Decorative (alt ""): the name "Modelio" is always written beside it, so it is never read or drawn twice.
+const LOGO_SYMBOL = "/static/design/icons/modelio-symbol.png";
+const LOGO_PX = { side: 42, lg: 64, home: 40 };
+function logoTile(kind) {
+  const n = LOGO_PX[kind] || 42;
+  return h("img", { class: "logo-tile " + kind, src: LOGO_SYMBOL, alt: "", width: n, height: n, decoding: "async", draggable: "false" });
+}
+
 function h(tag, attrs = {}, ...children) {
   attrs = styleControl(tag, attrs || {});
   const el = document.createElement(tag);
@@ -513,7 +522,7 @@ function sidePanel(active, open) {
   return h("aside", { class: "side" + (open ? " open" : "") },
     h("div", { class: "side-head" },
       h("a", { class: "brand", href: "#overview", "aria-label": "Modelio home" },
-        h("span", { class: "mark" }, "S"), h("span", {}, h("b", {}, "Modelio")))),
+        logoTile("side"), h("span", {}, h("b", {}, "Modelio")))),
     h("div", { class: "side-body" },
       h("nav", { class: "nav", "aria-label": "Sections" }, items),
       h("div", { class: "side-foot" },
@@ -577,7 +586,7 @@ async function renderLogin(message) {
 function loginFrame(err, form) {
   const phone = isPhone();
   const hero = h("div", { class: "login-hero" },
-    h("span", { class: "mark mark-lg" }, phone ? h("span", { class: "mark-letter" }, "S") : "S"),
+    logoTile("lg"),
     h("h1", { class: "disp disp-xl" }, "Modelio"),
     h("p", { class: "faint sm" }, phone ? "Sign in here with your existing Stripchat email id" : "Control panel for your channel, group, VIP and bots."));
   const note = h("p", { class: "faint xs center" }, "Times are shown in India time (IST). Sessions last 12 hours.");
@@ -713,7 +722,7 @@ function homeHeader() {
   return h("div", { class: "home-head" },
     h("h1", { class: "ph-sr" }, "Overview"),
     h("a", { class: "home-brand", href: "#overview", "aria-label": "Modelio, Overview" },
-      h("span", { class: "home-logo", "aria-hidden": "true" }, h("span", { class: "mark-letter" }, "S")),
+      logoTile("home"),
       h("span", { class: "home-name" }, h("b", {}, "MODELIO"))),
     h("a", { class: "chip-btn menu-pill", href: "#menu" }, icon("menu"), "Menu"));
 }

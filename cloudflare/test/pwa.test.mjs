@@ -30,6 +30,25 @@ test("sign-in: phone subtitle is the Stripchat line, desktop line is unchanged",
   assert.equal(appJs.includes("Sign in to manage your channel, group, VIP and bots."), false);
 });
 
+test("the Modelio logo replaces every letter-S app mark", () => {
+  assert.equal((appJs.match(/logoTile\("(side|lg|home)"\)/g) || []).length, 3, "sidebar, sign-in, phone home header");
+  assert.match(appJs, /LOGO_SYMBOL = "\/static\/design\/icons\/modelio-symbol\.png"/);
+  assert.match(pwaJs, /class: "logo-tile lock", src: "\/static\/design\/icons\/modelio-symbol\.png"/);
+  for (const src of [appJs, pwaJs]) {
+    assert.equal(src.includes("mark-letter"), false, "no letter-S mark left");
+    assert.equal(/h\("span", \{ class: "mark[^"]*" \}, "S"\)/.test(src), false);
+  }
+  assert.equal(css.includes("mark-letter"), false);
+  assert.match(css, /\.logo-tile\{[^}]*object-fit:contain/);
+  assert.match(swSrc, /icons\/modelio-symbol\.png/);
+});
+
+test("logo files are bundled, the full-size master is not", () => {
+  for (const key of ["/static/design/icons/modelio-symbol.png", "/static/design/icons/icon-192.png", "/static/design/icons/icon-512.png", "/static/design/icons/icon-maskable-512.png", "/static/design/icons/apple-touch-icon.png", "/static/design/icons/badge-96.png"]) {
+    assert.ok(DESIGN_ASSETS[key], key);
+  }
+  assert.equal(DESIGN_ASSETS["/static/design/icons/modelio-logo.png"], undefined, "master stays out of the Worker bundle");
+});
 
 const env = () => ({ DB: makeD1(), DASHBOARD_SECRET: "s".repeat(40) });
 const get = (origin, path) => worker.fetch(new Request(origin + path), env());
