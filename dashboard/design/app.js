@@ -866,12 +866,81 @@ function memberSinceValue(mmYYYY) {
   return h("span", {}, h("small", {}, `${mon} `), m[2]);
 }
 
+// Monthly target card. The target itself is saved by the Worker per signed-in admin (/api/monthly-target):
+// "Current month" = this calendar month only (shows Set Target again after the month changes), "All months" = every month.
+// The month is the IST (Asia/Calcutta) calendar month, decided by the Worker. "Earned" is 0 because the Stripchat
+// model-stats API gives no per-month earnings; nothing is invented.
+function monthlyTargetCard() {
+  const el = h("section", { class: "card tgt-card", "aria-labelledby": "tgt-h" });
+  let target; // undefined = still loading; { tokens: null } = unset for this month
+  let editing = false, busy = false;
+  let draft = { tokens: "", scope: "current" };
+  const done = 0;
+  const eyebrow = (...extra) => h("div", { class: "tgt-top" }, h("p", { class: "eyebrow", id: "tgt-h" }, "Monthly target"), ...extra);
+
+  function form() {
+    const msg = h("p", { class: "setup-msg", role: "alert", "aria-live": "assertive" });
+    const input = h("input", { id: "tgt-in", class: "inp", type: "number", inputmode: "numeric", min: "1", step: "1", placeholder: "Tokens, e.g. 50000",
+      value: draft.tokens, oninput: (e) => { draft.tokens = e.target.value; msg.textContent = ""; } });
+    const hint = h("p", { class: "tgt-hint" });
+    const setHint = () => { hint.textContent = draft.scope === "all" ? "Same target every month." : "This month only. You will set it again next month."; };
+    const opts = [["current", "Current month"], ["all", "All months"]].map(([v, label]) =>
+      h("label", { class: "tgt-opt" },
+        h("input", { type: "radio", name: "tgt-scope", value: v, checked: draft.scope === v, onchange: () => { draft.scope = v; setHint(); } }),
+        h("span", {}, label)));
+    setHint();
+    const save = h("button", { type: "submit", class: "btn btn-gold" }, "Save");
+    return h("form", { class: "tgt-form", novalidate: true, onsubmit: async (e) => {
+      e.preventDefault();
+      const tokens = Number(String(draft.tokens).trim());
+      if (!Number.isInteger(tokens) || tokens < 1) { msg.textContent = "Enter a whole number of tokens."; input.focus(); return; }
+      busy = true; save.disabled = true; save.textContent = "Saving…";
+      try {
+        target = await api("/api/monthly-target", { method: "POST", body: { tokens, scope: draft.scope } });
+        editing = false; paint(); toast("Target saved");
+      } catch (err) {
+        msg.textContent = /failed to fetch|network/i.test(err.message) ? "Couldn't reach the server. Check your connection and try again." : err.message;
+        busy = false; save.disabled = false; save.textContent = "Save";
+      }
+    } },
+      h("label", { class: "tgt-lab", for: "tgt-in" }, "Target (tokens)"), input,
+      h("div", { class: "tgt-opts", role: "radiogroup", "aria-label": "Apply target to" }, opts), hint, msg,
+      h("div", { class: "tgt-actions" },
+        save,
+        h("button", { type: "button", class: "btn btn-ghost", onclick: () => { editing = false; paint(); } }, "Cancel")));
+  }
+  const openForm = () => {
+    editing = true;
+    draft = { tokens: target?.tokens ? String(target.tokens) : "", scope: target?.scope || "current" };
+    paint();
+    el.querySelector("#tgt-in")?.focus();
+  };
+  function paint() {
+    if (editing) { put(el, eyebrow(), form()); return; }
+    if (target === undefined) { put(el, eyebrow(), h("div", { class: "tgt-center" })); return; }
+    if (!target.tokens) {
+      put(el, eyebrow(), h("div", { class: "tgt-center" },
+        h("button", { type: "button", class: "tgt-set", onclick: openForm }, "Set Target")));
+      return;
+    }
+    const pct = Math.min(100, Math.round((done / target.tokens) * 100));
+    const step = Math.min(100, Math.max(0, Math.round(pct / 5) * 5));
+    put(el,
+      eyebrow(h("button", { type: "button", class: "model-change", onclick: openForm }, "Change")),
+      h("div", { class: "tgt-row" },
+        h("p", {}, h("span", { class: "numgrad" }, num(done)), h("span", { class: "tgt-of" }, ` / ${num(target.tokens)} tokens`)),
+        h("b", { class: "tgt-pct" }, `${pct}%`)),
+      h("div", { class: "hbar tgt-bar", role: "progressbar", "aria-label": "Monthly target", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) },
+        h("i", { class: `w-${step}` })),
+      h("p", { class: "tgt-rem" }, icon("stack"), `${num(Math.max(0, target.tokens - done))} remaining`));
+  }
+  paint();
+  return { el, set(t) { target = t; if (!editing) paint(); } };
+}
+
 // model = { setup, stats, error } (any part may be missing). With no stats every figure is 0 / "—".
-function modelHome(model = {}, { onChange, onRetry } = {}) {
+function modelHome(model = {}, { onChange, onRetry, targetEl } = {}) {
   const { setup, stats, error } = model;
-  const d = { target: 0, done: 0 }; // monthly target is not provided by the Stripchat model-stats API
-  const pct = d.target > 0 ? Math.round((d.done / d.target) * 100) : 0;
-  const step = Math.min(100, Math.max(0, Math.round(pct / 5) * 5));
   const st = stats || {};
   const extras = stats ? [st.country, st.language].filter(Boolean).join(" · ") : "";
   return [
@@ -880,14 +949,7 @@ function modelHome(model = {}, { onChange, onRetry } = {}) {
       onChange ? h("button", { type: "button", class: "model-change", onclick: onChange }, "Change") : null) : null,
     error ? h("div", { class: "model-err", role: "alert" }, icon("alert"), h("span", {}, error),
       onRetry ? h("button", { type: "button", class: "model-change", onclick: onRetry }, "Retry") : null) : null,
-    h("section", { class: "card tgt-card", "aria-labelledby": "tgt-h" },
-      h("p", { class: "eyebrow", id: "tgt-h" }, "Monthly target"),
-      h("div", { class: "tgt-row" },
-        h("p", {}, h("span", { class: "numgrad" }, num(d.done)), h("span", { class: "tgt-of" }, ` / ${num(d.target)} tokens`)),
-        h("b", { class: "tgt-pct" }, `${pct}%`)),
-      h("div", { class: "hbar tgt-bar", role: "progressbar", "aria-label": "Monthly target", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) },
-        h("i", { class: `w-${step}` })),
-      h("p", { class: "tgt-rem" }, icon("stack"), `${num(d.target - d.done)} remaining`)),
+    targetEl || monthlyTargetCard().el,
     h("h2", { class: "home-sec" }, "At a glance"),
     h("div", { class: "glance" },
       glanceTile("stack", "Token balance", stats ? numOrDash(st.tokens) : "0"),
@@ -952,7 +1014,8 @@ function modelSetupOverlay({ current, onDone, onCancel }) {
 
 async function pageHome(main) {
   if (!isPhone()) return pageOverview(main);
-  const content = h("div", { class: "model-content" }, modelHome());
+  const tcard = monthlyTargetCard();
+  const content = h("div", { class: "model-content" }, modelHome({}, { targetEl: tcard.el }));
   let overlay = null;
   const boxes = {
     model: h("div", { class: "home-body model-body", id: "home-model", role: "tabpanel", "aria-labelledby": "home-tab-model" }, content),
@@ -966,7 +1029,7 @@ async function pageHome(main) {
   let telegramLoaded = false;
   let model = { setup: null, stats: null, error: null };
   const paintModel = () => {
-    put(content, modelHome(model, { onChange: () => openOverlay("form"), onRetry: loadStats }));
+    put(content, modelHome(model, { onChange: () => openOverlay("form"), onRetry: loadStats, targetEl: tcard.el }));
     paintGreet();
   };
   function closeOverlay() {
@@ -1026,6 +1089,8 @@ async function pageHome(main) {
   paintGreet();
   paintClock();
   openOverlay("loading");
+  // The monthly target is read separately (a failed read shows Set Target; saving then reports the real error).
+  api("/api/monthly-target").then((t) => tcard.set(t)).catch(() => tcard.set({ tokens: null, scope: null }));
   // Setup status is read in the background, so the tabs work straight away.
   api("/api/model-setup").then((s) => {
     if (s && s.configured) { model = { setup: s, stats: null, error: null }; closeOverlay(); paintModel(); loadStats(); }
