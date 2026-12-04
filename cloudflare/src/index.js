@@ -14,6 +14,7 @@ import { bookingSummary, handleVcHostJoin, handleVcHostJoinById, handleVcJoin, h
 import { AdminAccount, AuthCheckError, LinkError, PASSWORD_HASH_KEY, RegisterError, resetSessionsFor } from "./account.js";
 import { emailAlert, mailConfigured } from "./mail.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
+import { fetchStudioModel, parseSetup, PRESET_STUDIOS, StripchatError, studioKeyConfigured } from "./stripchat.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
 
 const SESSION_COOKIE = "sb_session";
@@ -617,6 +618,35 @@ function routes() {
   add("POST", "/api/videocall/bookings/(\\d+)/refund", async (c, m) => {
     if (!c.env.VC_BOT_TOKEN) throw new OpsError("VC_BOT_TOKEN is not set");
     return json(await refundBooking(c.ops, vcClient(c.env), m[1], c.actor));
+  });
+
+  // ---- Model home setup (phone home → Model). The signed-in admin links one Stripchat model + studio; the Worker
+  // checks it with the Studio Statistics API using the STRIPCHAT_STUDIO_API_KEY Worker secret (never sent to the
+  // browser). Only the two usernames are saved, per signed-in admin, in settings. ----
+  const setupKey = (c) => "model_setup" + (c.userId ? ":" + c.userId : "");
+  const readSetup = async (c) => {
+    try { const v = JSON.parse((await c.ops.getSetting(setupKey(c))) || "null"); return v && v.model_username && v.studio_username ? v : null; } catch { return null; }
+  };
+  const scFail = (e) => json({ error: e.message, code: e.code }, e.status);
+  const setupOut = (c, setup) => ({ configured: !!setup, model_username: setup?.model_username || null, studio_username: setup?.studio_username || null,
+    studio_choice: setup?.studio_choice || null, studios: PRESET_STUDIOS, api_key_configured: studioKeyConfigured(c.env) });
+  add("GET", "/api/model-setup", async (c) => json(setupOut(c, await readSetup(c))));
+  add("POST", "/api/model-setup", async (c) => {
+    let setup, stats;
+    try {
+      setup = parseSetup(await body(c.request));
+      stats = await fetchStudioModel(c.env, setup.studio_username, setup.model_username);
+    } catch (e) { if (e instanceof StripchatError) return scFail(e); throw e; }
+    setup.model_username = stats.username; // Stripchat's own spelling of the username
+    await c.ops.setSetting(setupKey(c), JSON.stringify({ ...setup, linked_at: c.ops.now() }));
+    await c.ops.audit(c.actor, "model_setup", `${setup.model_username} @ ${setup.studio_username}`);
+    return json({ ...setupOut(c, setup), stats });
+  });
+  add("GET", "/api/model-stats", async (c) => {
+    const setup = await readSetup(c);
+    if (!setup) return json({ error: "Set up your profile first.", code: "not_configured" }, 409);
+    try { return json({ ...setupOut(c, setup), stats: await fetchStudioModel(c.env, setup.studio_username, setup.model_username) }); }
+    catch (e) { if (e instanceof StripchatError) return scFail(e); throw e; }
   });
 
   return r;

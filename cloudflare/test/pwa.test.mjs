@@ -133,10 +133,11 @@ test("phone home: Model is the default view and Telegram reuses the existing pho
   assert.match(appJs, /state\.homeView === "telegram" \? "telegram" : "model"/);
   assert.match(appJs, /await pageOverview\(boxes\.telegram\)/);
   assert.match(appJs, /if \(!isPhone\(\)\) return pageOverview\(main\)/, "desktop overview unchanged");
-  assert.match(appJs, /Demo data/);
-  assert.match(appJs, /MODEL_DEMO = Object\.freeze\(\{ name: "Maya", target: 60000, done: 42000, performance: 92, followers: 8420, favorites: 320 \}\)/);
+  // No demo figures: the model home is zero until the Worker returns real Stripchat model-stats.
+  assert.equal(appJs.includes("MODEL_DEMO"), false);
+  assert.equal(/Demo data|Maya|42000|8420/.test(appJs), false, "no demo model figures");
   assert.match(appJs, /"Monthly target"/);
-  assert.match(appJs, /"Performance score"/);
+  for (const label of ["Token balance", "StripScore", "Favorites", "Friends", "Last active", "Member since"]) assert.ok(appJs.includes(`"${label}"`), label);
   assert.match(appJs, /class: "chip-btn menu-pill", href: "#menu"/);
   assert.equal(appJs.includes("theme-btn\", \"aria-label"), false, "no extra top-right icon on the home");
   // the phone tab bar is unchanged
