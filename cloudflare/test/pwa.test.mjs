@@ -15,6 +15,16 @@ const appJs = read("app.js");
 const pwaJs = read("pwa.js");
 const swSrc = read("sw.js");
 const css = read("styles.css");
+test("design UI uses the Modelio app name, not Shakhira Admin", () => {
+  assert.match(appJs, /"aria-label": "Modelio home"/);
+  assert.match(appJs, /h\("h1", \{ class: "disp disp-xl" \}, "Modelio"\)/);
+  assert.match(appJs, /h\("b", \{\}, "MODELIO"\)/);
+  assert.equal(appJs.includes("Shakhira Admin"), false);
+  assert.equal(pwaJs.includes("Shakhira Admin is locked"), false);
+  assert.match(pwaJs, /"Install Modelio"/);
+  assert.match(swSrc, /data\.title \|\| "Modelio"/);
+});
+
 const env = () => ({ DB: makeD1(), DASHBOARD_SECRET: "s".repeat(40) });
 const get = (origin, path) => worker.fetch(new Request(origin + path), env());
 
@@ -31,6 +41,9 @@ test("manifest and service worker are served from the root of the design host on
   assert.equal(man.status, 200);
   assert.match(man.headers.get("content-type"), /application\/manifest\+json/);
   const m = JSON.parse(await man.text());
+  assert.equal(m.name, "Modelio");
+  assert.equal(m.short_name, "Modelio");
+  assert.match(m.description, /^Modelio /);
   assert.equal(m.display, "standalone");
   assert.equal(m.scope, "/");
   assert.equal(m.background_color, "#050406");
@@ -53,6 +66,8 @@ test("manifest and service worker are served from the root of the design host on
 test("index.html links the manifest without inline script or style, and the CSP is unchanged", async () => {
   const page = await get(DESIGN, "/");
   const html = await page.text();
+  assert.match(html, /<title>Modelio<\/title>/);
+  assert.match(html, /apple-mobile-web-app-title" content="Modelio"/);
   assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest">/);
   assert.match(html, /apple-touch-icon/);
   assert.match(html, /name="theme-color" content="#050406"/);

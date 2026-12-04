@@ -512,8 +512,8 @@ function sidePanel(active, open) {
   }
   return h("aside", { class: "side" + (open ? " open" : "") },
     h("div", { class: "side-head" },
-      h("a", { class: "brand", href: "#overview", "aria-label": "Shakhira Admin home" },
-        h("span", { class: "mark" }, "S"), h("span", {}, h("b", {}, "Shakhira"), h("span", {}, "Admin")))),
+      h("a", { class: "brand", href: "#overview", "aria-label": "Modelio home" },
+        h("span", { class: "mark" }, "S"), h("span", {}, h("b", {}, "Modelio")))),
     h("div", { class: "side-body" },
       h("nav", { class: "nav", "aria-label": "Sections" }, items),
       h("div", { class: "side-foot" },
@@ -578,7 +578,7 @@ function loginFrame(err, form) {
   const phone = isPhone();
   const hero = h("div", { class: "login-hero" },
     h("span", { class: "mark mark-lg" }, phone ? h("span", { class: "mark-letter" }, "S") : "S"),
-    h("h1", { class: "disp disp-xl" }, "Shakhira ", h("i", {}, "Admin")),
+    h("h1", { class: "disp disp-xl" }, "Modelio"),
     h("p", { class: "faint sm" }, phone ? "Sign in to manage your channel, group, VIP and bots." : "Control panel for your channel, group, VIP and bots."));
   const note = h("p", { class: "faint xs center" }, "Times are shown in India time (IST). Sessions last 12 hours.");
   const card = phone
@@ -661,7 +661,7 @@ function renderShell(active) {
       sidePanel(active),
       h("div", { class: "main" },
         h("header", { class: "top" },
-          h("div", {}, h("div", { class: "crumb" }, "Shakhira"), h("h1", {}, title)),
+          h("div", {}, h("div", { class: "crumb" }, "Modelio"), h("h1", {}, title)),
           h("div", { class: "spacer" }),
           h("div", { class: "clock", "aria-label": "India time" }, h("span", { class: "pip" }), h("b", { "data-clock": "" }, ""), h("span", {}, "IST"))),
         main)));
@@ -688,7 +688,7 @@ async function route() {
     if (!isPhone()) { location.hash = "#overview"; return; }
     const main = renderShell("menu");
     const phoneSlot = h("div", { class: "pwa-slot" });
-    put(main, h("p", { class: "sub" }, "Everything in Shakhira Admin, one tap away."), phoneMenuBody(), phoneSlot);
+    put(main, h("p", { class: "sub" }, "Everything in Modelio, one tap away."), phoneMenuBody(), phoneSlot);
     loadPhoneExtras().then((m) => m?.renderSettings(phoneSlot));
     refreshNavMeta();
     paintClock();
@@ -712,9 +712,9 @@ const HOME_VIEWS = [["model", "Model", "person"], ["telegram", "Telegram", "send
 function homeHeader() {
   return h("div", { class: "home-head" },
     h("h1", { class: "ph-sr" }, "Overview"),
-    h("a", { class: "home-brand", href: "#overview", "aria-label": "Shakhira Admin, Overview" },
+    h("a", { class: "home-brand", href: "#overview", "aria-label": "Modelio, Overview" },
       h("span", { class: "home-logo", "aria-hidden": "true" }, h("span", { class: "mark-letter" }, "S")),
-      h("span", { class: "home-name" }, h("b", {}, "SHAKHIRA"), h("span", {}, "ADMIN"))),
+      h("span", { class: "home-name" }, h("b", {}, "MODELIO"))),
     h("a", { class: "chip-btn menu-pill", href: "#menu" }, icon("menu"), "Menu"));
 }
 

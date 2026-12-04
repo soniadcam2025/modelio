@@ -8,7 +8,7 @@ session cookie, password rules and APIs are unchanged. `.md` files are not bundl
 
 | File | Change |
 | --- | --- |
-| `dashboard/design/app.js` | Phone Overview header (logo, SHAKHIRA ADMIN, Menu). **Model** (default) / **Telegram** switch. Model = demo-data home. Telegram = the existing phone Overview, unchanged. Loads `pwa.js` at phone width only. More page gets a "This phone" section. |
+| `dashboard/design/app.js` | Phone Overview header (logo, MODELIO, Menu). **Model** (default) / **Telegram** switch. Model = demo-data home. Telegram = the existing phone Overview, unchanged. Loads `pwa.js` at phone width only. More page gets a "This phone" section. |
 | `dashboard/design/styles.css` | Home, lock screen and "This phone" styles, inside the existing `@media (max-width:820px)` phone block, using the `--ph-*` tokens only. |
 | `dashboard/design/index.html` | Manifest, icons, theme-color (dark/light), iOS home-screen meta. No inline script or style. |
 | `dashboard/design/pwa.js` (new) | Service worker registration, install prompt + iOS hint, app lock, push scaffolding. |
@@ -31,7 +31,7 @@ time it is opened. The theme button has gone from the Overview header to match t
 ## Install
 
 - **Android Chrome:** the browser offers install once the manifest, service worker and HTTPS are in place. When
-  `beforeinstallprompt` fires, **More → This phone → Install Shakhira Admin** shows. Otherwise the hint
+  `beforeinstallprompt` fires, **More → This phone → Install Modelio** shows. Otherwise the hint
   "⋮ → Install app" is shown.
 - **iPhone (Safari):** shows "Share → Add to Home Screen". There is no install prompt on iOS.
 - The splash uses `background_color #050406` with the icon. The browser bar follows the in-app theme.

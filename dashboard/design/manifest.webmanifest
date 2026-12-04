@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Shakhira Admin",
-  "short_name": "Shakhira",
-  "description": "Shakhira Admin control panel for the channel, group, VIP and bots.",
+  "name": "Modelio",
+  "short_name": "Modelio",
+  "description": "Modelio control panel for the channel, group, VIP and bots.",
   "lang": "en",
   "start_url": "/#overview",
   "scope": "/",
