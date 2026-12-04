@@ -856,7 +856,7 @@ function lastActiveValue(iso) {
   if (!Number.isFinite(t)) return DASH;
   const secs = Math.max(0, Math.round(Date.now() / 1000 - t / 1000));
   const [n, unit] = secs < 3600 ? [Math.max(1, Math.round(secs / 60)), "m"] : secs < 86400 ? [Math.round(secs / 3600), "h"] : [Math.round(secs / 86400), "d"];
-  return h("span", {}, String(n), h("small", {}, `${unit} ago`));
+  return h("span", {}, String(n), h("small", {}, ` ${unit} ago`));
 }
 // "01/2020" -> "Jan 2020"
 function memberSinceValue(mmYYYY) {
