@@ -955,6 +955,26 @@ html[data-mode] .shell-phone .seg.home-seg button.on{background:var(--ph-grad);c
 .glance-lab{display:flex;align-items:center;min-height:25px;font:800 9.5px/1.3 var(--ph-font);letter-spacing:.12em;text-transform:uppercase;color:var(--ph-text2)}
 .glance-v{font:700 24px/1 var(--ph-font);letter-spacing:-.025em;color:var(--ph-text)}
 .glance-v small{font:600 13px/1 var(--ph-font);color:var(--ph-text2)}
+/* Model home setup: frosted overlay over the Model view only; the tabs above and the bottom bar stay usable. */
+.model-body{position:relative;min-height:440px}
+.model-content{display:flex;flex-direction:column;gap:8px}
+.model-content[inert]{user-select:none}
+.model-id{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.model-id .demo-badge{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.model-change{min-height:32px;padding:0 4px;background:none;border:0;color:var(--ph-accent);font:700 12.5px/1 var(--ph-font);cursor:pointer}
+.model-err{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:16px;background:var(--ph-glass);box-shadow:inset 0 0 0 1px var(--ph-edge);font:600 12.5px/1.35 var(--ph-font);color:var(--ph-bad)}
+.model-err svg{width:18px;height:18px;flex:none}
+.model-err span{flex:1}
+.setup-overlay{position:absolute;inset:-6px;z-index:3;display:flex;align-items:flex-start;justify-content:center;padding:24px 6px 12px;border-radius:24px;overflow:auto;background:var(--ph-bar);backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%);animation:fade .2s ease both}
+.setup-card{width:min(360px,100%);display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:24px;background:var(--ph-glass);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1px 1px var(--ph-glass-hi),var(--ph-drop);color:var(--ph-text);font-family:var(--ph-font);text-align:center}
+.setup-form{text-align:left}
+.setup-form .field[hidden]{display:none}
+.setup-ic{align-self:center;width:48px;height:48px;border-radius:16px;display:grid;place-items:center;background:var(--ph-field);color:var(--ph-accent)}
+.setup-ic svg{width:24px;height:24px}
+.setup-title{font:700 20px/1.2 var(--ph-font);letter-spacing:-.02em;margin:0;text-align:center}
+.setup-sub{font:500 13px/1.4 var(--ph-font);color:var(--ph-text2);margin:0}
+.setup-msg{min-height:0;font:600 13px/1.35 var(--ph-font);color:var(--ph-bad);margin:0}
+.setup-msg:empty{display:none}
 
 /* app lock (pwa.js). The overlay hides #app until passed. */
 .lock-screen{position:fixed;inset:0;z-index:80;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:calc(24px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));background:var(--ph-bg);color:var(--ph-text);font-family:var(--ph-font);text-align:center;overflow:auto;animation:fade .2s ease both}

@@ -828,10 +828,14 @@ const head = (title, sub, ...actions) => h("div", { class: "page-head" },
   h("div", {}, h("h1", { class: "sr", "aria-hidden": "true" }, title), sub ? h("p", { class: "muted" }, sub) : null), h("div", { class: "row" }, actions));
 
 // ---------- phone home: Model (default) | Telegram ----------
-// Model figures are DEMO DATA. There is no model-stats API, so nothing here is fetched or stored; replace these
-// constants only when a real endpoint exists. The Telegram view is the existing phone Overview (pageOverview).
-const MODEL_DEMO = Object.freeze({ name: "Maya", target: 60000, done: 42000, performance: 92, followers: 8420, favorites: 320 });
+// Model figures come ONLY from the Stripchat Studio Statistics API, through this app's Worker (/api/model-setup and
+// /api/model-stats; the studio API key is a Worker secret and never reaches the browser). Nothing is invented: until
+// the profile is set up, and for anything the API does not return, the home shows 0 or "—".
+// The Telegram view is the existing phone Overview (pageOverview).
 const HOME_VIEWS = [["model", "Model", "person"], ["telegram", "Telegram", "send"]];
+const MODEL_STUDIOS = ["ABC"]; // preset studio label; "Others" lets the model type her studio username
+const DASH = "—";
+const numOrDash = (v) => (v === null || v === undefined ? DASH : num(v));
 
 function homeHeader() {
   return h("div", { class: "home-head" },
@@ -846,12 +850,36 @@ function glanceTile(name, label, value) {
   return h("div", { class: "card glance-tile" }, icon(name), h("span", { class: "glance-lab" }, label), h("span", { class: "glance-v" }, value));
 }
 
-function modelHome() {
-  const d = MODEL_DEMO;
-  const pct = Math.round((d.done / d.target) * 100);
+// "2024-07-01T18:45:00Z" -> "5m ago" / "3h ago" / "12d ago" (short, so it fits the tile).
+function lastActiveValue(iso) {
+  const t = Date.parse(iso || "");
+  if (!Number.isFinite(t)) return DASH;
+  const secs = Math.max(0, Math.round(Date.now() / 1000 - t / 1000));
+  const [n, unit] = secs < 3600 ? [Math.max(1, Math.round(secs / 60)), "m"] : secs < 86400 ? [Math.round(secs / 3600), "h"] : [Math.round(secs / 86400), "d"];
+  return h("span", {}, String(n), h("small", {}, `${unit} ago`));
+}
+// "01/2020" -> "Jan 2020"
+function memberSinceValue(mmYYYY) {
+  const m = /^(0[1-9]|1[0-2])\/(\d{4})$/.exec(mmYYYY || "");
+  if (!m) return DASH;
+  const mon = new Date(Date.UTC(2000, Number(m[1]) - 1, 1)).toLocaleString("en-GB", { month: "short", timeZone: "UTC" });
+  return h("span", {}, h("small", {}, `${mon} `), m[2]);
+}
+
+// model = { setup, stats, error } (any part may be missing). With no stats every figure is 0 / "—".
+function modelHome(model = {}, { onChange, onRetry } = {}) {
+  const { setup, stats, error } = model;
+  const d = { target: 0, done: 0 }; // monthly target is not provided by the Stripchat model-stats API
+  const pct = d.target > 0 ? Math.round((d.done / d.target) * 100) : 0;
   const step = Math.min(100, Math.max(0, Math.round(pct / 5) * 5));
+  const st = stats || {};
+  const extras = stats ? [st.country, st.language].filter(Boolean).join(" · ") : "";
   return [
-    h("span", { class: "demo-badge" }, "Demo data"),
+    setup ? h("div", { class: "model-id" },
+      h("span", { class: "demo-badge" }, `@${setup.model_username} · ${setup.studio_username}${extras ? ` · ${extras}` : ""}`),
+      onChange ? h("button", { type: "button", class: "model-change", onclick: onChange }, "Change") : null) : null,
+    error ? h("div", { class: "model-err", role: "alert" }, icon("alert"), h("span", {}, error),
+      onRetry ? h("button", { type: "button", class: "model-change", onclick: onRetry }, "Retry") : null) : null,
     h("section", { class: "card tgt-card", "aria-labelledby": "tgt-h" },
       h("p", { class: "eyebrow", id: "tgt-h" }, "Monthly target"),
       h("div", { class: "tgt-row" },
@@ -862,19 +890,111 @@ function modelHome() {
       h("p", { class: "tgt-rem" }, icon("stack"), `${num(d.target - d.done)} remaining`)),
     h("h2", { class: "home-sec" }, "At a glance"),
     h("div", { class: "glance" },
-      glanceTile("bars", "Performance score", h("span", {}, String(d.performance), h("small", {}, "/100"))),
-      glanceTile("users", "Followers", num(d.followers)),
-      glanceTile("heart", "Favorites", num(d.favorites))),
+      glanceTile("stack", "Token balance", stats ? numOrDash(st.tokens) : "0"),
+      glanceTile("bars", "StripScore", stats ? numOrDash(st.strip_score) : "0"),
+      glanceTile("heart", "Favorites", stats ? numOrDash(st.favorites) : "0"),
+      glanceTile("users", "Friends", stats ? numOrDash(st.friends) : "0"),
+      glanceTile("scheduled", "Last active", stats ? lastActiveValue(st.last_activity_at) : DASH),
+      glanceTile("calendar", "Member since", stats ? memberSinceValue(st.registered_at) : DASH)),
   ];
+}
+
+// Frosted overlay over the Model view only (the Model/Telegram tabs above it and the bottom bar stay usable).
+// Shows "Set up your profile" until a model + studio are verified by the Worker.
+function modelSetupOverlay({ current, onDone, onCancel }) {
+  const overlay = h("div", { class: "setup-overlay", role: "region", "aria-label": "Set up your profile" });
+  const intro = () => put(overlay, h("div", { class: "setup-card" },
+    h("span", { class: "setup-ic" }, icon("person")),
+    h("h3", { class: "setup-title" }, "Set up your profile"),
+    h("p", { class: "setup-sub" }, "Link your Stripchat model username and studio to see your live figures here."),
+    h("button", { type: "button", class: "btn btn-gold w-full", onclick: () => form() }, "Setup")));
+  function form(prefill = current) {
+    const model = h("input", { id: "ms-model", name: "model_username", autocomplete: "off", autocapitalize: "off", spellcheck: "false", required: true,
+      maxlength: "64", placeholder: "e.g. ProudRain", value: prefill?.model_username || "" });
+    const preset = prefill?.studio_choice && MODEL_STUDIOS.includes(prefill.studio_choice) ? prefill.studio_choice : prefill ? "others" : "";
+    const studio = h("select", { id: "ms-studio", name: "studio", required: true },
+      h("option", { value: "", selected: !preset, disabled: true }, "Choose your studio"),
+      MODEL_STUDIOS.map((sname) => h("option", { value: sname, selected: preset === sname }, sname)),
+      h("option", { value: "others", selected: preset === "others" }, "Others"));
+    const other = h("input", { id: "ms-other", name: "studio_other", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: "64",
+      placeholder: "Your studio username", value: preset === "others" ? prefill?.studio_username || "" : "" });
+    const otherField = h("div", { class: "field" }, h("label", { for: "ms-other" }, "Studio username"), other);
+    const msg = h("p", { class: "setup-msg", role: "alert", "aria-live": "assertive" });
+    const submit = h("button", { type: "submit", class: "btn btn-gold w-full" }, "Verify and continue");
+    const syncOther = () => { otherField.hidden = studio.value !== "others"; };
+    studio.addEventListener("change", () => { syncOther(); msg.textContent = ""; if (!otherField.hidden) other.focus(); });
+    syncOther();
+    const f = h("form", { class: "setup-card setup-form", novalidate: true, onsubmit: async (e) => {
+      e.preventDefault();
+      msg.textContent = "";
+      const payload = { model_username: model.value.trim(), studio: studio.value, studio_other: other.value.trim() };
+      if (!payload.model_username) { msg.textContent = "Enter your model username."; model.focus(); return; }
+      if (!payload.studio) { msg.textContent = "Choose your studio."; studio.focus(); return; }
+      if (payload.studio === "others" && !payload.studio_other) { msg.textContent = "Enter your studio username."; other.focus(); return; }
+      submit.disabled = true; submit.textContent = "Checking with Stripchat…";
+      try {
+        const res = await api("/api/model-setup", { method: "POST", body: payload });
+        onDone(res);
+      } catch (err) {
+        msg.textContent = /failed to fetch|network/i.test(err.message) ? "Couldn't reach the server. Check your connection and try again." : err.message;
+      } finally { submit.disabled = false; submit.textContent = "Verify and continue"; }
+    } },
+      h("h3", { class: "setup-title" }, "Set up your profile"),
+      h("div", { class: "field" }, h("label", { for: "ms-model" }, "Model username"), model),
+      h("div", { class: "field" }, h("label", { for: "ms-studio" }, "Studio"), studio),
+      otherField, msg, submit,
+      h("button", { type: "button", class: "btn btn-ghost w-full", onclick: () => (onCancel ? onCancel() : intro()) }, onCancel ? "Cancel" : "Back"));
+    put(overlay, f);
+    model.focus();
+  }
+  return { el: overlay, intro, form, loading: () => put(overlay, h("div", { class: "setup-card" }, h("p", { class: "setup-sub" }, "Loading…"))) };
 }
 
 async function pageHome(main) {
   if (!isPhone()) return pageOverview(main);
+  const content = h("div", { class: "model-content" }, modelHome());
+  let overlay = null;
   const boxes = {
-    model: h("div", { class: "home-body", id: "home-model", role: "tabpanel", "aria-labelledby": "home-tab-model" }, modelHome()),
+    model: h("div", { class: "home-body model-body", id: "home-model", role: "tabpanel", "aria-labelledby": "home-tab-model" }, content),
     telegram: h("div", { class: "home-body", id: "home-telegram", role: "tabpanel", "aria-labelledby": "home-tab-telegram" }),
   };
+  const greet = h("h2", { class: "home-greet" });
+  const paintGreet = () => {
+    const name = model.setup?.model_username;
+    put(greet, `${greetingWord()}${name ? ", " : "."}`, name ? h("em", {}, `${name}.`) : null);
+  };
   let telegramLoaded = false;
+  let model = { setup: null, stats: null, error: null };
+  const paintModel = () => {
+    put(content, modelHome(model, { onChange: () => openOverlay("form"), onRetry: loadStats }));
+    paintGreet();
+  };
+  function closeOverlay() {
+    if (overlay) overlay.el.remove();
+    overlay = null;
+    content.inert = false;
+    content.removeAttribute("aria-hidden");
+  }
+  function openOverlay(mode = "intro") {
+    if (!overlay) {
+      overlay = modelSetupOverlay({ current: model.setup,
+        onCancel: model.setup ? closeOverlay : null,
+        onDone: (res) => {
+          model = { setup: res, stats: res.stats || null, error: null };
+          closeOverlay(); paintModel();
+          toast("Profile linked");
+        } });
+      boxes.model.append(overlay.el);
+    }
+    content.inert = true;
+    content.setAttribute("aria-hidden", "true");
+    overlay[mode]();
+  }
+  async function loadStats() {
+    try { const r = await api("/api/model-stats"); model = { setup: r, stats: r.stats, error: null }; }
+    catch (e) { model = { ...model, stats: null, error: `Couldn't load live figures: ${e.message}` }; }
+    paintModel();
+  }
   const seg = h("div", { class: "seg home-seg", "data-n": "2", role: "tablist", "aria-label": "Home view" },
     HOME_VIEWS.map(([id, label, name]) => h("button", { type: "button", class: "seg-btn", role: "tab", id: `home-tab-${id}`, "data-view": id,
       "aria-controls": `home-${id}`, onclick: () => show(id) }, icon(name), label)));
@@ -901,9 +1021,16 @@ async function pageHome(main) {
   }
   put(main,
     h("p", { class: "home-date", "data-clock": "date" }),
-    h("h2", { class: "home-greet" }, `${greetingWord()}, `, h("em", {}, `${MODEL_DEMO.name}.`)),
+    greet,
     seg, boxes.model, boxes.telegram);
+  paintGreet();
   paintClock();
+  openOverlay("loading");
+  // Setup status is read in the background, so the tabs work straight away.
+  api("/api/model-setup").then((s) => {
+    if (s && s.configured) { model = { setup: s, stats: null, error: null }; closeOverlay(); paintModel(); loadStats(); }
+    else overlay?.intro();
+  }).catch(() => overlay?.intro());
   await show(state.homeView === "telegram" ? "telegram" : "model");
 }
 
