@@ -5,15 +5,21 @@ import { test } from "node:test";
 import { hashPassword } from "../src/auth.js";
 import worker from "../src/index.js";
 import { fetchStudioModel, mapModelStats, modelStatsUrl, parseSetup, STUDIO_KEY_SECRET } from "../src/stripchat.js";
+import { istMonthUtcRange } from "../src/target.js";
 import { makeD1 } from "./d1shim.mjs";
 
 // Stripchat is never called: every request goes to this fake, which records what the Worker sent.
 const FAKE_KEY = "test-studio-key-not-real";
 const calls = [];
-let reply = () => new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+const emptyList = () => new Response(JSON.stringify({ data: [] }), { status: 200, headers: { "content-type": "application/json" } });
+let reply = emptyList; // answers .../models?usernames=  (lifetime figures)
+let earningsReply = emptyList; // answers .../models-earnings?  (this month's earnings)
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {
-  if (String(url).startsWith("https://stripchat.com/")) { calls.push({ url: String(url), headers: init.headers || {} }); return reply(url); }
+  if (String(url).startsWith("https://stripchat.com/")) {
+    calls.push({ url: String(url), headers: init.headers || {} });
+    return /\/models-earnings\?/.test(String(url)) ? earningsReply(url) : reply(url);
+  }
   return realFetch(url, init);
 };
 const jsonRes = (body, status = 200) => () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -131,4 +137,107 @@ test("the studio key lives only in the Worker: not in the frontend or the wrangl
   assert.match(appJs, /api\("\/api\/model-setup", \{ method: "POST"/);
   for (const f of ["cloudflare/wrangler.toml", "cloudflare/wrangler.production.toml"])
     assert.equal(/STRIPCHAT/i.test(readFileSync(new URL(f, root), "utf8")), false, f);
+});
+
+// ---------- GET /api/model-stats: this month's earnings (models-earnings) next to the lifetime figures ----------
+
+const LIFETIME = { ...MODEL, username: "lovdiksuck", tokens: 10118 }; // tokens = lifetime balance, never the monthly number
+const EARN_URL = /^https:\/\/stripchat\.com\/api\/stats\/tokens-history\/v1\/studios\/username\/RIKTHX\/models-earnings\?usernames=lovdiksuck&createdAtFrom=(\S+?)&createdAtTo=(\S+?)&limit=20(&offset=\d+)?$/;
+async function linkedModel(e) {
+  const s = await login(e);
+  reply = jsonRes({ data: [LIFETIME] });
+  const r = await call(e, s, "/api/model-setup", { method: "POST", body: { model_username: "lovdiksuck", studio: "RIKTHX" } });
+  assert.equal(r.status, 200);
+  earningsReply = emptyList; calls.length = 0;
+  return s;
+}
+
+test("model-stats: needs a session, 409 without setup (no Stripchat call), and the key never leaves the Worker", async () => {
+  const e = env({ [STUDIO_KEY_SECRET]: FAKE_KEY });
+  assert.equal((await worker.fetch(req("/api/model-stats"), e)).status, 401);
+  const s = await login(e);
+  calls.length = 0;
+  assert.equal((await call(e, s, "/api/model-stats")).status, 409);
+  assert.equal(calls.length, 0);
+});
+
+test("model-stats: monthly_earnings is the models-earnings total for the IST month so far, not the lifetime tokens", async () => {
+  const e = env({ [STUDIO_KEY_SECRET]: FAKE_KEY });
+  const s = await linkedModel(e);
+  reply = jsonRes({ data: [LIFETIME] });
+  earningsReply = jsonRes({ data: [{ username: "SomeoneElse", earnings: { totalEarnings: 999999 } }, { username: "LovDikSuck", earnings: { totalEarnings: 3210 } }] });
+  const before = Math.floor(Date.now() / 1000);
+  const r = await call(e, s, "/api/model-stats");
+  const after = Math.floor(Date.now() / 1000);
+  assert.equal(r.status, 200);
+  const text = await r.text();
+  assert.equal(text.includes(FAKE_KEY), false, "the key never reaches the browser");
+  const out = JSON.parse(text);
+  assert.equal(out.stats.tokens, 10118, "lifetime balance stays on the Token balance tile");
+  assert.equal(out.monthly_earnings, 3210);
+  assert.equal(out.monthly_earnings_error, null);
+  assert.equal(out.month_timezone, "Asia/Calcutta");
+  assert.equal(out.model_username, "lovdiksuck");
+
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].url, /\/models\?usernames=lovdiksuck$/);
+  const m = EARN_URL.exec(calls[1].url);
+  assert.ok(m, calls[1].url);
+  assert.equal(calls[1].headers["API-Key"], FAKE_KEY);
+  const from = decodeURIComponent(m[1]), to = decodeURIComponent(m[2]);
+  assert.equal(from, istMonthUtcRange(before).from, "from = 1st 00:00 IST of the current month");
+  assert.equal(out.period.from, from);
+  assert.equal(out.period.to, to);
+  assert.equal(out.month, istMonthUtcRange(before).month);
+  assert.match(to, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  const toUnix = Date.parse(to) / 1000;
+  assert.ok(toUnix >= before && toUnix <= after, "to = now");
+});
+
+test("model-stats: a different model's row is ignored, and no rows means 0 (not an error)", async () => {
+  const e = env({ [STUDIO_KEY_SECRET]: FAKE_KEY });
+  const s = await linkedModel(e);
+  for (const rows of [[{ username: "SomeoneElse", earnings: { totalEarnings: 5000 } }], []]) {
+    earningsReply = jsonRes({ data: rows });
+    const r = await call(e, s, "/api/model-stats");
+    assert.equal(r.status, 200);
+    const out = await r.json();
+    assert.equal(out.monthly_earnings, 0);
+    assert.equal(out.monthly_earnings_error, null);
+    assert.equal(out.stats.tokens, 10118);
+  }
+});
+
+test("model-stats: if only the earnings call fails the answer is still 200 with monthly_earnings null; a model-stats failure keeps its status", async () => {
+  const e = env({ [STUDIO_KEY_SECRET]: FAKE_KEY });
+  const s = await linkedModel(e);
+  const RAW = "RAW-UPSTREAM-BODY-DO-NOT-FORWARD";
+  const cases = [[jsonRes({ error: RAW }, 403), /refused the studio API key/], [jsonRes({ error: RAW }, 404), /couldn't find/],
+    [jsonRes({ error: RAW }, 429), /Wait a minute/], [jsonRes({ error: RAW }, 500), /couldn't answer/],
+    [() => new Response(RAW, { status: 200 }), /unreadable/], [() => { throw new TypeError("fetch failed"); }, /Couldn't reach Stripchat/]];
+  for (const [er, msg] of cases) {
+    earningsReply = er;
+    const r = await call(e, s, "/api/model-stats");
+    assert.equal(r.status, 200);
+    const text = await r.text();
+    assert.equal(text.includes(FAKE_KEY) || text.includes(RAW), false, "no key and no raw upstream body");
+    const out = JSON.parse(text);
+    assert.equal(out.stats.tokens, 10118, "stats still present");
+    assert.equal(out.monthly_earnings, null, "unknown is null, never a made-up 0");
+    assert.match(out.monthly_earnings_error, msg);
+  }
+  earningsReply = emptyList;
+  reply = jsonRes({ error: "Too many requests" }, 429);
+  assert.equal((await call(e, s, "/api/model-stats")).status, 429, "model-stats failures keep their status");
+});
+
+test("model-stats: follows offset until the model's row is found", async () => {
+  const e = env({ [STUDIO_KEY_SECRET]: FAKE_KEY });
+  const s = await linkedModel(e);
+  const other = Array.from({ length: 20 }, (_, i) => ({ username: `other${i}`, earnings: { totalEarnings: 1 } }));
+  earningsReply = (url) => jsonRes({ data: /&offset=20$/.test(String(url)) ? [{ username: "lovdiksuck", earnings: { totalEarnings: 777 } }] : other })();
+  const r = await call(e, s, "/api/model-stats");
+  assert.equal((await r.json()).monthly_earnings, 777);
+  assert.equal(calls.filter((c) => /models-earnings/.test(c.url)).length, 2);
+  assert.match(calls[2].url, /&limit=20&offset=20$/);
 });

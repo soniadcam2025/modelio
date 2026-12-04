@@ -6,6 +6,9 @@
 // with header "API-Key". Fields returned per model: username, registeredAt (MM/YYYY), lastActivityAt, favoritesQty,
 // friendsQty, tokens (current balance), country, language, gender, stripScore. Nothing else (no earnings, no show
 // rating, no fan club, no online status) comes from this endpoint.
+// This month's earnings (the Model home target card) come from a second endpoint, same key and header:
+// GET https://stripchat.com/api/stats/tokens-history/v1/studios/username/{studio}/models-earnings
+//   ?usernames={model}&createdAtFrom={UTC}&createdAtTo={UTC}&limit={n}[&offset={n}]  ->  data[].earnings.totalEarnings
 
 export const STRIPCHAT_API_BASE = "https://stripchat.com";
 export const STUDIO_KEY_SECRET = "STRIPCHAT_STUDIO_API_KEY";
@@ -85,4 +88,52 @@ export async function fetchStudioModel(env, studioUsername, modelUsername, fetch
   const item = list.find((m) => m && typeof m.username === "string" && m.username.toLowerCase() === want);
   if (!item) throw new StripchatError("not_in_studio", `“${modelUsername}” isn't a model of studio “${studioUsername}”. Check the model username and the studio.`, 404);
   return mapModelStats(item);
+}
+
+// ---------- this month's earnings (models-earnings) ----------
+
+export const EARNINGS_PAGE_LIMIT = 20; // API default; max 500
+export const EARNINGS_MAX_PAGES = 5; // keeps the Worker inside its subrequest limit
+
+export function modelsEarningsUrl(studioUsername, modelUsername, createdAtFrom, createdAtTo, { limit = EARNINGS_PAGE_LIMIT, offset = 0 } = {}) {
+  return `${STRIPCHAT_API_BASE}/api/stats/tokens-history/v1/studios/username/${encodeURIComponent(studioUsername)}/models-earnings` +
+    `?usernames=${encodeURIComponent(modelUsername)}&createdAtFrom=${encodeURIComponent(createdAtFrom)}&createdAtTo=${encodeURIComponent(createdAtTo)}` +
+    `&limit=${limit}${offset > 0 ? `&offset=${offset}` : ""}`;
+}
+
+// Total tokens earned by one model between two UTC instants. Only the row whose username equals the model is used
+// (case-insensitive); another model's row is never summed and nothing is guessed from other fields. No rows, or no
+// matching row, means no earnings in the period: 0. Throws StripchatError for everything else; the caller shows
+// "unavailable" and still returns the lifetime stats. If the key is missing Stripchat is not called.
+export async function fetchMonthlyEarnings(env, studioUsername, modelUsername, { from, to }, fetchImpl = fetch) {
+  const key = String(env?.[STUDIO_KEY_SECRET] || "").trim();
+  if (!key) throw new StripchatError("key_missing", "The studio API key is not configured on the server yet.", 503);
+  const want = modelUsername.toLowerCase();
+  for (let page = 0; page < EARNINGS_MAX_PAGES; page++) {
+    const offset = page * EARNINGS_PAGE_LIMIT;
+    let res;
+    try {
+      res = await fetchImpl(modelsEarningsUrl(studioUsername, modelUsername, from, to, { offset }), {
+        method: "GET", headers: { "API-Key": key, accept: "application/json" }, signal: AbortSignal.timeout(10000),
+      });
+    } catch {
+      throw new StripchatError("network", "Couldn't reach Stripchat to read this month's earnings.", 502);
+    }
+    if (res.status === 403) throw new StripchatError("access_denied", "Stripchat refused the studio API key for earnings (access denied).", 502);
+    if (res.status === 404) throw new StripchatError("not_found", "Stripchat couldn't find the studio or model for this month's earnings.", 404);
+    if (res.status === 429) throw new StripchatError("rate_limited", "Stripchat is limiting requests right now. Wait a minute and try again.", 429);
+    if (!res.ok) throw new StripchatError("upstream", "Stripchat couldn't answer for this month's earnings. Try again later.", 502);
+    let data;
+    try { data = await res.json(); } catch { throw new StripchatError("upstream", "Stripchat sent an unreadable answer for this month's earnings.", 502); }
+    const rows = Array.isArray(data?.data) ? data.data : [];
+    const row = rows.find((r) => r && typeof r.username === "string" && r.username.toLowerCase() === want);
+    if (row) {
+      const raw = row.earnings?.totalEarnings;
+      if (raw === null || raw === undefined || raw === "" || !Number.isFinite(Number(raw)))
+        throw new StripchatError("upstream", "Stripchat's earnings answer had no total for this month.", 502);
+      return Math.max(0, Math.trunc(Number(raw)));
+    }
+    if (rows.length < EARNINGS_PAGE_LIMIT) return 0; // last page, no row for this model: no earnings in the period
+  }
+  throw new StripchatError("upstream", "Stripchat's earnings answer was too long to read. Try again later.", 502);
 }

@@ -36,6 +36,8 @@ export async function start({ lockNow = true } = {}) {
     addEventListener("appinstalled", () => { deferredInstall = null; ui.toast("Modelio is on your home screen"); paintSettings(); });
     document.addEventListener("visibilitychange", onVisibility);
     addEventListener("pageshow", (e) => { if (e.persisted && lockEnabled()) showLock(); });
+    syncStandalone();
+    for (const q of ["(display-mode: standalone)", "(display-mode: fullscreen)"]) matchMedia(q).addEventListener?.("change", syncStandalone);
     syncThemeColor();
     new MutationObserver(syncThemeColor).observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode"] });
   }
@@ -52,7 +54,14 @@ function registerServiceWorker() {
   if (!("serviceWorker" in navigator) || !isSecureContext) return;
   navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => { /* app works without it */ });
 }
-const isStandalone = () => matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone === true;
+export const isStandalone = () => matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: fullscreen)").matches || navigator.standalone === true;
+
+// Marks <html data-standalone="1|0"> so the CSS can lift the bottom bar above the browser's own toolbar (Chrome / Safari
+// bars are not part of safe-area-inset-bottom). "1" = opened from the home screen (no browser bar), "0" = in a browser tab.
+function syncStandalone() {
+  try { document.documentElement.dataset.standalone = isStandalone() ? "1" : "0"; } catch { /* leave the default bar position */ }
+}
+if (typeof document !== "undefined" && typeof matchMedia === "function") syncStandalone(); // as early as the module loads
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
 // The browser bar follows the in-app theme (light | dark | system), not only the system setting.

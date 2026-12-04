@@ -14,8 +14,8 @@ import { bookingSummary, handleVcHostJoin, handleVcHostJoinById, handleVcJoin, h
 import { AdminAccount, AuthCheckError, LinkError, PASSWORD_HASH_KEY, RegisterError, resetSessionsFor } from "./account.js";
 import { emailAlert, mailConfigured } from "./mail.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
-import { fetchStudioModel, parseSetup, PRESET_STUDIOS, StripchatError, studioKeyConfigured } from "./stripchat.js";
-import { applyTarget, parseTarget, resolveTarget, TargetError } from "./target.js";
+import { fetchMonthlyEarnings, fetchStudioModel, parseSetup, PRESET_STUDIOS, StripchatError, studioKeyConfigured } from "./stripchat.js";
+import { applyTarget, istMonthUtcRange, parseTarget, resolveTarget, TargetError } from "./target.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
 
 const SESSION_COOKIE = "sb_session";
@@ -643,11 +643,21 @@ function routes() {
     await c.ops.audit(c.actor, "model_setup", `${setup.model_username} @ ${setup.studio_username}`);
     return json({ ...setupOut(c, setup), stats });
   });
+  // Lifetime figures (stats, "Token balance" etc.) plus THIS month's earnings (IST calendar month, 1st 00:00 through now) from
+  // the models-earnings endpoint. stats.tokens is the lifetime balance and is never used for the month. If only the earnings
+  // call fails the answer is still 200 with monthly_earnings null and a short message; a model-stats failure keeps its status.
   add("GET", "/api/model-stats", async (c) => {
     const setup = await readSetup(c);
     if (!setup) return json({ error: "Set up your profile first.", code: "not_configured" }, 409);
-    try { return json({ ...setupOut(c, setup), stats: await fetchStudioModel(c.env, setup.studio_username, setup.model_username) }); }
+    let stats;
+    try { stats = await fetchStudioModel(c.env, setup.studio_username, setup.model_username); }
     catch (e) { if (e instanceof StripchatError) return scFail(e); throw e; }
+    const period = istMonthUtcRange(c.ops.now(), { toNow: true });
+    let monthly = null, monthlyError = null;
+    try { monthly = await fetchMonthlyEarnings(c.env, setup.studio_username, setup.model_username, period); }
+    catch (e) { monthlyError = e instanceof StripchatError ? e.message : "Couldn't load this month's earnings."; }
+    return json({ ...setupOut(c, setup), stats, monthly_earnings: monthly, monthly_earnings_error: monthlyError,
+      month: period.month, month_timezone: period.timezone, period: { from: period.from, to: period.to } });
   });
 
   // ---- Monthly target (Model home card). Saved per signed-in admin in settings, same session + CSRF as the routes above.

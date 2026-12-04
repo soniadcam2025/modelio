@@ -124,4 +124,11 @@ test("bottom bar: icons only (labels kept as aria-label), same five tabs, floati
   assert.match(bar, /left:16px;right:16px;bottom:calc\(10px \+ env\(safe-area-inset-bottom\)\)/);
   assert.match(bar, /backdrop-filter:blur\(/);
   assert.match(css, /\.tabbar a\.t svg\{width:29px;height:29px\}/);
+  // standalone (home-screen app): the position above is unchanged; only the side safe areas are added
+  assert.match(css, /\.tabbar\{left:calc\(16px \+ env\(safe-area-inset-left, 0px\)\);right:calc\(16px \+ env\(safe-area-inset-right, 0px\)\)\}/);
+  assert.match(css, /\.phone-scroll\{padding-bottom:calc\(104px \+ env\(safe-area-inset-bottom\)\)\}/);
+  // browser tab (pwa.js sets <html data-standalone="0">): lifted 56px above the browser's own toolbar, scroll padding to match
+  assert.match(css, /html\[data-standalone="0"\] \.tabbar\{bottom:calc\(10px \+ env\(safe-area-inset-bottom, 0px\) \+ 56px\)\}/);
+  assert.match(css, /html\[data-standalone="0"\] \.phone-scroll\{padding-bottom:calc\(104px \+ env\(safe-area-inset-bottom, 0px\) \+ 56px\)\}/);
+  assert.equal(/html\[data-standalone="1"\]/.test(css), false, "standalone keeps the base rule");
 });

@@ -1009,4 +1009,32 @@ html[data-mode="light"] .shell-phone button.tgt-set{color:white}
 .pwa-form{display:flex;flex-direction:column;gap:8px;padding:4px 12px 12px}
 .pwa-actions{display:flex;flex-wrap:wrap;gap:8px;padding:0 12px 12px}
 .pwa-actions .btn{flex:1 1 auto}
+
+/* Fit the phone width (fluid, any phone; nothing here is a fixed 390px shell) with no sideways scroll, and respect the
+   left/right safe areas. overflow-x:clip (not hidden) so no nested scroll container is created. */
+html,body,#app,.shell-phone{max-width:100%;overflow-x:clip}
+@supports not (overflow-x:clip){.shell-phone{overflow-x:hidden}}
+.shell-phone,.phone-scroll,.pv,.home-body,.model-content,.card,.home-head,.home-brand,.home-name,.model-id,.tgt-row,.tgt-row>*{min-width:0}
+.shell-phone{--ph-pad-l:calc(12px + env(safe-area-inset-left, 0px));--ph-pad-r:calc(12px + env(safe-area-inset-right, 0px))}
+.phone-top,.shell-phone .pv{padding-left:var(--ph-pad-l);padding-right:var(--ph-pad-r)}
+.login-phone-main{padding-left:calc(12px + env(safe-area-inset-left, 0px));padding-right:calc(12px + env(safe-area-inset-right, 0px))}
+/* Full-bleed horizontal scrollers cancel exactly the padding above (was -16px / -12px against a different padding). */
+.shell-phone .hs,.quick,.folder-chips{margin-left:calc(-1 * var(--ph-pad-l));margin-right:calc(-1 * var(--ph-pad-r));padding-left:var(--ph-pad-l);padding-right:var(--ph-pad-r)}
+.home-name b,.home-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Model / Telegram: icon + label centred in each half. */
+.shell-phone .seg.home-seg button{width:100%;justify-content:center;text-align:center}
+/* Profile chip: a block (not inline-flex) so the ellipsis works; it shrinks and "Change" stays fully visible. */
+.model-id .demo-badge{display:block;flex:0 1 auto;min-width:0;max-width:100%;align-self:center;line-height:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Target row: the "n / target tokens" label wraps or shrinks, the % never leaves the card. */
+.shell-phone .tgt-row>p{flex:1 1 auto;overflow-wrap:anywhere}
+.shell-phone .tgt-row .tgt-pct{flex:none}
+.tgt-err{display:flex;align-items:center;gap:8px;margin:10px 0 0;font:600 12.5px/1.35 var(--ph-font);color:var(--ph-bad)}
+.tgt-err span{flex:1;min-width:0}
+/* Bottom bar: side safe areas always. The standalone position (above) is unchanged. In a browser tab (data-standalone="0",
+   set by pwa.js) the browser's own toolbar sits over the bottom and is not in safe-area-inset-bottom, so the bar, the
+   scroll padding and the toasts are lifted by 56px. */
+.tabbar{left:calc(16px + env(safe-area-inset-left, 0px));right:calc(16px + env(safe-area-inset-right, 0px))}
+html[data-standalone="0"] .tabbar{bottom:calc(10px + env(safe-area-inset-bottom, 0px) + 56px)}
+html[data-standalone="0"] .phone-scroll{padding-bottom:calc(104px + env(safe-area-inset-bottom, 0px) + 56px)}
+html[data-standalone="0"] .toasts{bottom:calc(92px + env(safe-area-inset-bottom, 0px) + 56px)}
 }
