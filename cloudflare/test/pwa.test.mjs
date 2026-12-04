@@ -40,6 +40,7 @@ test("the Modelio logo replaces every letter-S app mark", () => {
   }
   assert.equal(css.includes("mark-letter"), false);
   assert.match(css, /\.logo-tile\{[^}]*object-fit:contain/);
+  assert.match(css, /\.logo-tile\.lock\{width:64px;height:64px;border-radius:20px;/, "lock screen uses the same rounded-square tile as sign-in");
   assert.match(swSrc, /icons\/modelio-symbol\.png/);
 });
 
