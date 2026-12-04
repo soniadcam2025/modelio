@@ -833,7 +833,7 @@ const head = (title, sub, ...actions) => h("div", { class: "page-head" },
 // the profile is set up, and for anything the API does not return, the home shows 0 or "—".
 // The Telegram view is the existing phone Overview (pageOverview).
 const HOME_VIEWS = [["model", "Model", "person"], ["telegram", "Telegram", "send"]];
-const MODEL_STUDIOS = ["ABC"]; // preset studio label; "Others" lets the model type her studio username
+const MODEL_STUDIOS = ["RIKTHX"]; // preset studio; "Others" lets the model type a different studio username
 const DASH = "—";
 const numOrDash = (v) => (v === null || v === undefined ? DASH : num(v));
 

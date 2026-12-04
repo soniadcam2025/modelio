@@ -35,14 +35,14 @@ async function login(e) {
 }
 const call = (e, s, path, opts = {}) => worker.fetch(req(path, { ...opts, cookie: s.cookie, csrf: s.csrf }), e);
 
-test("setup form parsing: ABC preset, Others free text, validation", () => {
-  assert.deepEqual(parseSetup({ model_username: " ProudRain ", studio: "ABC" }), { model_username: "ProudRain", studio_username: "ABC", studio_choice: "ABC" });
+test("setup form parsing: RIKTHX preset, Others free text, validation", () => {
+  assert.deepEqual(parseSetup({ model_username: " ProudRain ", studio: "RIKTHX" }), { model_username: "ProudRain", studio_username: "RIKTHX", studio_choice: "RIKTHX" });
   assert.deepEqual(parseSetup({ model_username: "@ProudRain", studio: "others", studio_other: "  Studiostar " }), { model_username: "ProudRain", studio_username: "Studiostar", studio_choice: "others" });
-  assert.throws(() => parseSetup({ model_username: "", studio: "ABC" }), /model username/);
+  assert.throws(() => parseSetup({ model_username: "", studio: "RIKTHX" }), /model username/);
   assert.throws(() => parseSetup({ model_username: "a", studio: "" }), /model username doesn't look right|Choose your studio/);
   assert.throws(() => parseSetup({ model_username: "ProudRain", studio: "" }), /Choose your studio/);
   assert.throws(() => parseSetup({ model_username: "ProudRain", studio: "others", studio_other: " " }), /studio username/);
-  assert.throws(() => parseSetup({ model_username: "Proud/../Rain", studio: "ABC" }), /doesn't look right/);
+  assert.throws(() => parseSetup({ model_username: "Proud/../Rain", studio: "RIKTHX" }), /doesn't look right/);
 });
 
 test("the request matches the spec: studio in the path, one model as the usernames filter, API-Key header", async () => {
@@ -76,10 +76,10 @@ test("model setup routes need a session and CSRF, save only usernames, and never
   const e = env({ [STUDIO_KEY_SECRET]: FAKE_KEY });
   for (const p of ["/api/model-setup", "/api/model-stats"]) assert.equal((await worker.fetch(req(p), e)).status, 401, p);
   const s = await login(e);
-  assert.equal((await worker.fetch(req("/api/model-setup", { method: "POST", body: { model_username: "ProudRain", studio: "ABC" }, cookie: s.cookie }), e)).status, 403);
+  assert.equal((await worker.fetch(req("/api/model-setup", { method: "POST", body: { model_username: "ProudRain", studio: "RIKTHX" }, cookie: s.cookie }), e)).status, 403);
 
   let r = await call(e, s, "/api/model-setup");
-  assert.deepEqual(await r.json(), { configured: false, model_username: null, studio_username: null, studio_choice: null, studios: ["ABC"], api_key_configured: true });
+  assert.deepEqual(await r.json(), { configured: false, model_username: null, studio_username: null, studio_choice: null, studios: ["RIKTHX"], api_key_configured: true });
   assert.equal((await call(e, s, "/api/model-stats")).status, 409);
 
   reply = jsonRes({ data: [] });
@@ -118,7 +118,7 @@ test("without the Worker secret the route says so and does not call Stripchat", 
   const s = await login(e);
   assert.equal((await (await call(e, s, "/api/model-setup")).json()).api_key_configured, false);
   calls.length = 0;
-  const r = await call(e, s, "/api/model-setup", { method: "POST", body: { model_username: "ProudRain", studio: "ABC" } });
+  const r = await call(e, s, "/api/model-setup", { method: "POST", body: { model_username: "ProudRain", studio: "RIKTHX" } });
   assert.equal(r.status, 503);
   assert.match((await r.json()).error, /studio API key is not configured/);
   assert.equal(calls.length, 0);

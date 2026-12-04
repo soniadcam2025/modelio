@@ -9,8 +9,8 @@
 
 export const STRIPCHAT_API_BASE = "https://stripchat.com";
 export const STUDIO_KEY_SECRET = "STRIPCHAT_STUDIO_API_KEY";
-// The studio dropdown's preset option. "ABC" is a placeholder label until the real studio username is known.
-export const PRESET_STUDIOS = Object.freeze(["ABC"]);
+// The studio dropdown's preset option. RIKTHX is the studio username used in the API path when that option is chosen.
+export const PRESET_STUDIOS = Object.freeze(["RIKTHX"]);
 
 export class StripchatError extends Error {
   constructor(code, message, status = 400) { super(message); this.code = code; this.status = status; }
@@ -21,7 +21,7 @@ const USERNAME_RE = /^[A-Za-z0-9_.-]{2,64}$/;
 
 export function studioKeyConfigured(env) { return !!String(env?.[STUDIO_KEY_SECRET] || "").trim(); }
 
-// Normalises the setup form: { model_username, studio: "ABC" | "others", studio_other }.
+// Normalises the setup form: { model_username, studio: "RIKTHX" | "others", studio_other }.
 export function parseSetup(input) {
   const model = String(input?.model_username ?? "").trim().replace(/^@/, "");
   const choice = String(input?.studio ?? "").trim();

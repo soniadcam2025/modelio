@@ -23,8 +23,7 @@ session cookie, password rules and APIs are unchanged. `.md` files are not bundl
 
 There are no demo figures any more. Until the profile is set up, every figure on the Model view is 0 or "—", and a
 frosted overlay covers the Model view only (the Model/Telegram tabs and the bottom bar stay usable) with
-**Set up your profile** and a **Setup** button. The form asks for the model username and a studio (**ABC**, a
-placeholder label, or **Others** with a free-text studio username).
+**Set up your profile** and a **Setup** button. The form asks for the model username and a studio (**RIKTHX**, or **Others** with a free-text studio username).
 
 The browser only calls this app's Worker (signed-in session + CSRF, like every `/api` route):
 
