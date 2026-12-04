@@ -579,7 +579,7 @@ function loginFrame(err, form) {
   const hero = h("div", { class: "login-hero" },
     h("span", { class: "mark mark-lg" }, phone ? h("span", { class: "mark-letter" }, "S") : "S"),
     h("h1", { class: "disp disp-xl" }, "Modelio"),
-    h("p", { class: "faint sm" }, phone ? "Sign in to manage your channel, group, VIP and bots." : "Control panel for your channel, group, VIP and bots."));
+    h("p", { class: "faint sm" }, phone ? "Sign in here with your existing Stripchat email id" : "Control panel for your channel, group, VIP and bots."));
   const note = h("p", { class: "faint xs center" }, "Times are shown in India time (IST). Sessions last 12 hours.");
   const card = phone
     ? h("div", { class: "shell-phone sk login-phone" },

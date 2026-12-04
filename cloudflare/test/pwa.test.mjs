@@ -25,6 +25,12 @@ test("design UI uses the Modelio app name, not Shakhira Admin", () => {
   assert.match(swSrc, /data\.title \|\| "Modelio"/);
 });
 
+test("sign-in: phone subtitle is the Stripchat line, desktop line is unchanged", () => {
+  assert.match(appJs, /phone \? "Sign in here with your existing Stripchat email id" : "Control panel for your channel, group, VIP and bots\."/);
+  assert.equal(appJs.includes("Sign in to manage your channel, group, VIP and bots."), false);
+});
+
+
 const env = () => ({ DB: makeD1(), DASHBOARD_SECRET: "s".repeat(40) });
 const get = (origin, path) => worker.fetch(new Request(origin + path), env());
 
