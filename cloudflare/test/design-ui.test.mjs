@@ -208,7 +208,7 @@ test("phone theme tokens sit under the 820px layout and the Claude desktop shell
   assert.match(phone, /\.large\{font:700 22px/);
   assert.match(phone, /\.shell-phone \.card\{[^}]*border-radius:20px[^}]*padding:12px/);
   assert.match(phone, /\.shell-phone \.pv\{[^}]*12px[^}]*gap:8px/);
-  assert.match(phone, /\.tabbar\{[^}]*height:56px/);
+  assert.match(phone, /\.tabbar\{[^}]*height:68px/); // dock-style bar (was 56px)
   assert.match(phone, /\.ph-row\{[^}]*min-height:44px/);
   assert.match(phone, /\.numgrad\{font:700 24px/);
   assert.match(phone, /\.shell-phone \.kpi \.v\{[^}]*font-size:24px/);

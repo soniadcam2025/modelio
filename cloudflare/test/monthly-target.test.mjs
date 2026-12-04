@@ -111,3 +111,17 @@ test("frontend: Set Target when unset, Current month / All months form, existing
   assert.equal(/Set your target|target-overlay/.test(appJs), false, "no red-border overlay");
   assert.equal(/stripchat\.com|API-Key|STRIPCHAT_STUDIO_API_KEY/.test(appJs), false);
 });
+
+test("bottom bar: icons only (labels kept as aria-label), same five tabs, floating inset capsule, safe-area aware", () => {
+  const root = new URL("../../", import.meta.url);
+  const appJs = readFileSync(new URL("dashboard/design/app.js", root), "utf8");
+  const css = readFileSync(new URL("dashboard/design/styles.css", root), "utf8");
+  for (const tab of ['["overview", "Overview", "overview"]', '["tg-create", "Create", "create"]', '["videocalls", "Calls", "videocalls"]', '["media", "Media", "media"]', '["menu", "More", "more"]'])
+    assert.ok(appJs.includes(tab), tab);
+  assert.match(appJs, /"aria-label": label, "aria-current"/);
+  assert.equal(/icon\(name\), h\("span", \{\}, label\)/.test(appJs), false, "no text label under the icons");
+  const bar = /\.tabbar\{[^}]*\}/.exec(css)[0];
+  assert.match(bar, /left:16px;right:16px;bottom:calc\(10px \+ env\(safe-area-inset-bottom\)\)/);
+  assert.match(bar, /backdrop-filter:blur\(/);
+  assert.match(css, /\.tabbar a\.t svg\{width:29px;height:29px\}/);
+});

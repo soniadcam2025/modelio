@@ -313,7 +313,7 @@ function phoneTabbar(active) {
   const on = ["overview", "tg-create", "videocalls", "media"].includes(active) ? active : "menu";
   return h("nav", { class: "tabbar", "aria-label": "Main" }, PHONE_TABS.map(([id, label, name]) =>
     h("a", { href: `#${id}`, class: "t" + (id === on ? " on" : ""), "aria-label": label, "aria-current": id === on ? "page" : null },
-      icon(name), h("span", {}, label))));
+      icon(name))));
 }
 function phoneMenuRow(id) {
   const label = PAGES.find((p) => p[0] === id)?.[1] || id;
