@@ -19,10 +19,29 @@ session cookie, password rules and APIs are unchanged. `.md` files are not bundl
 | `cloudflare/src/index.js` | `/sw.js` and `/manifest.webmanifest` sent with `Cache-Control: no-cache` (like `/`). |
 | `cloudflare/test/pwa.test.mjs` (new) | Tests for host isolation, caching rules, no secrets, Model/Telegram wiring and the unchanged tab bar. |
 
-## Model home: demo data
+## Model home: setup and live figures
 
-`MODEL_DEMO` in `app.js` holds Maya, 42,000 / 60,000 tokens, 92/100, 8,420 followers and 320 favorites.
-These numbers are frozen constants and are always labelled **Demo data**. No new backend, database or API was added.
+There are no demo figures any more. Until the profile is set up, every figure on the Model view is 0 or "—", and a
+frosted overlay covers the Model view only (the Model/Telegram tabs and the bottom bar stay usable) with
+**Set up your profile** and a **Setup** button. The form asks for the model username and a studio (**RIKTHX**, or **Others** with a free-text studio username).
+
+The browser only calls this app's Worker (signed-in session + CSRF, like every `/api` route):
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/model-setup` | Saved setup for the signed-in admin (model + studio usernames only) and whether the key is configured. |
+| `POST /api/model-setup` | Checks the model with Stripchat, saves the two usernames on a match, returns the figures. |
+| `GET /api/model-stats` | Live figures for the saved model. |
+
+The Worker calls `GET https://stripchat.com/api/stats/model-stats/v1/studios/username/{studio}/models?usernames={model}`
+with the `API-Key` header from the Worker secret **`STRIPCHAT_STUDIO_API_KEY`** (`wrangler secret put
+STRIPCHAT_STUDIO_API_KEY`). The key is never stored in the database, returned to the browser or bundled. Without it the
+routes answer "The studio API key is not configured" and Stripchat is not called. Code: `cloudflare/src/stripchat.js`.
+
+At a glance (6 tiles) maps only fields the endpoint returns: Token balance = `tokens`, StripScore = `stripScore`,
+Favorites = `favoritesQty`, Friends = `friendsQty`, Last active = `lastActivityAt`, Member since = `registeredAt`.
+Country and language are shown in the profile chip. The monthly target card stays at 0: the endpoint has no
+earnings or target. "Change" on the profile chip reopens the form.
 
 The Telegram view runs the existing `pageOverview` (same `/api/overview`, video-call and bookings calls) the first
 time it is opened. The theme button has gone from the Overview header to match the approved design. Theme stays in
