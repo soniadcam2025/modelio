@@ -47,3 +47,17 @@ export function applyTarget(stored, { tokens, scope }, unixSeconds) {
   if (scope === "all") return { all: tokens, current: null };
   return { all: s.all, current: { month: monthKey(unixSeconds), tokens } };
 }
+
+// The UTC window of the IST calendar month that contains `unixSeconds`, in the "YYYY-MM-DDTHH:mm:ssZ" form the Studio
+// Statistics API wants (no milliseconds). `from` = 1st 00:00:00 IST (the previous day 18:30:00Z). `to` = the inclusive
+// month end (next month 00:00:00 IST minus one second, i.e. 18:29:59Z), or "now" when { toNow: true } (never past month end).
+const isoZ = (sec) => new Date(sec * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+export function istMonthUtcRange(unixSeconds, { toNow = false } = {}) {
+  const now = Math.floor(Number(unixSeconds));
+  const d = new Date((now + IST_OFFSET_SECONDS) * 1000);
+  const y = d.getUTCFullYear(), m = d.getUTCMonth();
+  const fromUnix = Date.UTC(y, m, 1) / 1000 - IST_OFFSET_SECONDS;
+  const endUnix = Date.UTC(y, m + 1, 1) / 1000 - IST_OFFSET_SECONDS - 1;
+  const toUnix = toNow ? Math.min(now, endUnix) : endUnix;
+  return { month: monthKey(now), timezone: TARGET_TZ, from: isoZ(fromUnix), to: isoZ(toUnix), fromUnix, toUnix };
+}

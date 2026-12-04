@@ -868,14 +868,16 @@ function memberSinceValue(mmYYYY) {
 
 // Monthly target card. The target itself is saved by the Worker per signed-in admin (/api/monthly-target):
 // "Current month" = this calendar month only (shows Set Target again after the month changes), "All months" = every month.
-// The month is the IST (Asia/Calcutta) calendar month, decided by the Worker. "Earned" is 0 because the Stripchat
-// model-stats API gives no per-month earnings; nothing is invented.
-function monthlyTargetCard() {
+// The month is the IST (Asia/Calcutta) calendar month, decided by the Worker. "Earned" is this month's earnings
+// (monthly_earnings from /api/model-stats, read by the Worker from the studio models-earnings endpoint), NOT the lifetime
+// Token balance. Unknown (not loaded, or the earnings call failed) shows "—", never a made-up 0; a real 0 shows 0.
+function monthlyTargetCard({ onRetry } = {}) {
   const el = h("section", { class: "card tgt-card", "aria-labelledby": "tgt-h" });
   let target; // undefined = still loading; { tokens: null } = unset for this month
   let editing = false, busy = false;
   let draft = { tokens: "", scope: "current" };
-  const done = 0;
+  let earned; // undefined = not loaded yet, null = couldn't load, number = this month's earnings so far
+  let earnErr = null; // short message when the earnings read failed
   const eyebrow = (...extra) => h("div", { class: "tgt-top" }, h("p", { class: "eyebrow", id: "tgt-h" }, "Monthly target"), ...extra);
 
   function form() {
@@ -923,19 +925,32 @@ function monthlyTargetCard() {
         h("button", { type: "button", class: "tgt-set", onclick: openForm }, "Set Target")));
       return;
     }
-    const pct = Math.min(100, Math.round((done / target.tokens) * 100));
+    const known = typeof earned === "number";
+    const pct = known ? Math.min(100, Math.round((earned / target.tokens) * 100)) : 0;
     const step = Math.min(100, Math.max(0, Math.round(pct / 5) * 5));
     put(el,
       eyebrow(h("button", { type: "button", class: "model-change", onclick: openForm }, "Change")),
       h("div", { class: "tgt-row" },
-        h("p", {}, h("span", { class: "numgrad" }, num(done)), h("span", { class: "tgt-of" }, ` / ${num(target.tokens)} tokens`)),
-        h("b", { class: "tgt-pct" }, `${pct}%`)),
-      h("div", { class: "hbar tgt-bar", role: "progressbar", "aria-label": "Monthly target", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct) },
+        h("p", {}, h("span", { class: "numgrad" }, known ? num(earned) : DASH), h("span", { class: "tgt-of" }, ` / ${num(target.tokens)} tokens`)),
+        h("b", { class: "tgt-pct" }, known ? `${pct}%` : DASH)),
+      h("div", { class: "hbar tgt-bar", role: "progressbar", "aria-label": "Monthly target", "aria-valuemin": "0", "aria-valuemax": "100",
+        ...(known ? { "aria-valuenow": String(pct) } : {}) },
         h("i", { class: `w-${step}` })),
-      h("p", { class: "tgt-rem" }, icon("stack"), `${num(Math.max(0, target.tokens - done))} remaining`));
+      h("p", { class: "tgt-rem" }, icon("stack"), `${known ? num(Math.max(0, target.tokens - earned)) : DASH} remaining`),
+      earnErr ? h("div", { class: "tgt-err", role: "alert" }, h("span", {}, earnErr),
+        onRetry ? h("button", { type: "button", class: "model-change", onclick: onRetry }, "Retry") : null) : null);
   }
   paint();
-  return { el, set(t) { target = t; if (!editing) paint(); } };
+  return {
+    el,
+    set(t) { target = t; if (!editing) paint(); },
+    // value: this month's earnings (number) or null when unknown; error: short message shown with Retry when null.
+    setEarnings(value, error = null) {
+      earned = Number.isFinite(value) && value >= 0 ? value : null;
+      earnErr = earned === null ? error : null;
+      if (!editing) paint();
+    },
+  };
 }
 
 // model = { setup, stats, error } (any part may be missing). With no stats every figure is 0 / "—".
@@ -945,7 +960,7 @@ function modelHome(model = {}, { onChange, onRetry, targetEl } = {}) {
   const extras = stats ? [st.country, st.language].filter(Boolean).join(" · ") : "";
   return [
     setup ? h("div", { class: "model-id" },
-      h("span", { class: "demo-badge" }, `@${setup.model_username} · ${setup.studio_username}${extras ? ` · ${extras}` : ""}`),
+      h("span", { class: "demo-badge", title: `@${setup.model_username} · ${setup.studio_username}${extras ? ` · ${extras}` : ""}` }, `@${setup.model_username} · ${setup.studio_username}${extras ? ` · ${extras}` : ""}`),
       onChange ? h("button", { type: "button", class: "model-change", onclick: onChange }, "Change") : null) : null,
     error ? h("div", { class: "model-err", role: "alert" }, icon("alert"), h("span", {}, error),
       onRetry ? h("button", { type: "button", class: "model-change", onclick: onRetry }, "Retry") : null) : null,
@@ -1014,7 +1029,7 @@ function modelSetupOverlay({ current, onDone, onCancel }) {
 
 async function pageHome(main) {
   if (!isPhone()) return pageOverview(main);
-  const tcard = monthlyTargetCard();
+  const tcard = monthlyTargetCard({ onRetry: () => loadStats() });
   const content = h("div", { class: "model-content" }, modelHome({}, { targetEl: tcard.el }));
   let overlay = null;
   const boxes = {
@@ -1054,8 +1069,15 @@ async function pageHome(main) {
     overlay[mode]();
   }
   async function loadStats() {
-    try { const r = await api("/api/model-stats"); model = { setup: r, stats: r.stats, error: null }; }
-    catch (e) { model = { ...model, stats: null, error: `Couldn't load live figures: ${e.message}` }; }
+    try {
+      const r = await api("/api/model-stats");
+      model = { setup: r, stats: r.stats, error: null };
+      // This month's earnings only (never stats.tokens, the lifetime balance). Kept in the card, so a target save keeps it.
+      tcard.setEarnings(r.monthly_earnings, r.monthly_earnings_error || "Couldn't load this month's earnings.");
+    } catch (e) {
+      model = { ...model, stats: null, error: `Couldn't load live figures: ${e.message}` };
+      tcard.setEarnings(null);
+    }
     paintModel();
   }
   const seg = h("div", { class: "seg home-seg", "data-n": "2", role: "tablist", "aria-label": "Home view" },

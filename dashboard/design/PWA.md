@@ -31,7 +31,7 @@ The browser only calls this app's Worker (signed-in session + CSRF, like every `
 | --- | --- |
 | `GET /api/model-setup` | Saved setup for the signed-in admin (model + studio usernames only) and whether the key is configured. |
 | `POST /api/model-setup` | Checks the model with Stripchat, saves the two usernames on a match, returns the figures. |
-| `GET /api/model-stats` | Live figures for the saved model. |
+| `GET /api/model-stats` | Live figures for the saved model, plus this month's earnings (`monthly_earnings`, see below). |
 
 The Worker calls `GET https://stripchat.com/api/stats/model-stats/v1/studios/username/{studio}/models?usernames={model}`
 with the `API-Key` header from the Worker secret **`STRIPCHAT_STUDIO_API_KEY`** (`wrangler secret put
@@ -40,8 +40,27 @@ routes answer "The studio API key is not configured" and Stripchat is not called
 
 At a glance (6 tiles) maps only fields the endpoint returns: Token balance = `tokens`, StripScore = `stripScore`,
 Favorites = `favoritesQty`, Friends = `friendsQty`, Last active = `lastActivityAt`, Member since = `registeredAt`.
-Country and language are shown in the profile chip. The monthly target card stays at 0: the endpoint has no
-earnings or target. "Change" on the profile chip reopens the form.
+Country and language are shown in the profile chip. "Change" on the profile chip reopens the form.
+
+**Monthly target card.** The target is saved per admin by `/api/monthly-target` (Current month / All months, IST month).
+The achieved number is this month's earnings, not the lifetime Token balance (`tokens`). `GET /api/model-stats` also
+calls (Worker only, same `API-Key`)
+`GET https://stripchat.com/api/stats/tokens-history/v1/studios/username/{studio}/models-earnings?usernames={model}&createdAtFrom=…&createdAtTo=…&limit=20`
+for the IST calendar month so far (1st 00:00 IST = previous day 18:30:00Z, through now), uses only the row whose
+`username` is the model, and returns `monthly_earnings` = `earnings.totalEarnings` (0 when there is no row), plus
+`monthly_earnings_error`, `month`, `month_timezone` and `period`. If only this call fails, the answer is still 200 with
+`monthly_earnings: null` and the card shows `— / target tokens` with a message and Retry (never a made-up 0, never the
+lifetime tokens). Code: `istMonthUtcRange` in `cloudflare/src/target.js`, `fetchMonthlyEarnings` in `cloudflare/src/stripchat.js`.
+
+## Fit, safe areas and the bottom bar
+
+- The phone shell is fluid (100% of the viewport, never a fixed 390px frame). `html, body, #app, .shell-phone` are capped
+  with `overflow-x: clip`, the flex chain has `min-width: 0`, and the profile chip truncates with an ellipsis so **Change**,
+  **Menu** and the target **%** always stay on screen. Left and right padding include `env(safe-area-inset-left/right)`.
+- **Model / Telegram** tabs centre their icon and label.
+- `pwa.js` sets `<html data-standalone="1|0">`. Installed (`1`): the glass bottom bar keeps its position above the home
+  indicator. In a browser tab (`0`) the browser's own toolbar is not part of `safe-area-inset-bottom`, so the bar, the
+  scroll padding and the toasts are lifted by 56px.
 
 The Telegram view runs the existing `pageOverview` (same `/api/overview`, video-call and bookings calls) the first
 time it is opened. The theme button has gone from the Overview header to match the approved design. Theme stays in
