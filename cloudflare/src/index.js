@@ -15,6 +15,7 @@ import { AdminAccount, AuthCheckError, LinkError, PASSWORD_HASH_KEY, RegisterErr
 import { emailAlert, mailConfigured } from "./mail.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import { fetchStudioModel, parseSetup, PRESET_STUDIOS, StripchatError, studioKeyConfigured } from "./stripchat.js";
+import { applyTarget, parseTarget, resolveTarget, TargetError } from "./target.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
 
 const SESSION_COOKIE = "sb_session";
@@ -647,6 +648,20 @@ function routes() {
     if (!setup) return json({ error: "Set up your profile first.", code: "not_configured" }, 409);
     try { return json({ ...setupOut(c, setup), stats: await fetchStudioModel(c.env, setup.studio_username, setup.model_username) }); }
     catch (e) { if (e instanceof StripchatError) return scFail(e); throw e; }
+  });
+
+  // ---- Monthly target (Model home card). Saved per signed-in admin in settings, same session + CSRF as the routes above.
+  // "current" = this IST calendar month only; "all" = every month. See target.js. ----
+  const targetKey = (c) => "monthly_target" + (c.userId ? ":" + c.userId : "");
+  const readTarget = async (c) => { try { return JSON.parse((await c.ops.getSetting(targetKey(c))) || "null"); } catch { return null; } };
+  add("GET", "/api/monthly-target", async (c) => json(resolveTarget(await readTarget(c), c.ops.now())));
+  add("POST", "/api/monthly-target", async (c) => {
+    let t;
+    try { t = parseTarget(await body(c.request)); } catch (e) { if (e instanceof TargetError) return json({ error: e.message }, 400); throw e; }
+    const now = c.ops.now();
+    await c.ops.setSetting(targetKey(c), JSON.stringify(applyTarget(await readTarget(c), t, now)));
+    await c.ops.audit(c.actor, "monthly_target", `${t.scope}: ${t.tokens}`);
+    return json(resolveTarget(await readTarget(c), now));
   });
 
   return r;

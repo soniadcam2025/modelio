@@ -696,7 +696,7 @@ body{
 .amb i:nth-child(3){width:380px;height:380px;right:-150px;bottom:-80px;background:var(--ph-blob3)}
 .amb i:nth-child(4){width:230px;height:230px;left:20px;top:68%;background:var(--ph-blob1);opacity:.55}
 .phone-scroll,.login-phone-main{position:relative;z-index:1}
-.phone-scroll{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+.phone-scroll{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
 .phone-top{padding:calc(8px + env(safe-area-inset-top)) 12px 0}
 .shell-phone .pv{padding:2px 12px 4px;gap:8px}
 .large{font:700 22px/1.15 var(--ph-font);letter-spacing:-.02em;margin:8px 0 0;color:var(--ph-text)}
@@ -767,13 +767,14 @@ html[data-mode="dark"] .ph-tile.g{background:rgba(235,200,115,.16);color:var(--p
 html[data-mode="light"] .ph-tile{background:rgba(197,48,60,.10);color:var(--ph-pink)}
 html[data-mode="light"] .ph-tile.g{background:rgba(166,124,24,.16);color:var(--ph-gold)}
 .foot{font:400 12.5px/1.4 var(--ph-font);color:var(--ph-text2);margin:10px 4px 0}
-.tabbar{position:fixed;z-index:35;left:12px;right:12px;bottom:max(8px,env(safe-area-inset-bottom));height:56px;border-radius:28px;padding:4px;display:grid;grid-template-columns:repeat(5,1fr);background:var(--ph-bar);backdrop-filter:blur(36px) saturate(200%);-webkit-backdrop-filter:blur(36px) saturate(200%);box-shadow:inset 0 0 0 1px var(--ph-edge),var(--ph-drop)}
-.tabbar a.t{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:24px;text-decoration:none;color:var(--ph-text2);font:600 10px/1.1 var(--ph-font)}
+/* iPhone-dock style bottom bar: floating liquid-glass capsule, inset from the left, right and bottom (clear of the home indicator), icons only. */
+.tabbar{position:fixed;z-index:35;left:16px;right:16px;bottom:calc(10px + env(safe-area-inset-bottom));height:68px;border-radius:34px;padding:6px;display:grid;grid-template-columns:repeat(5,1fr);gap:2px;background:var(--ph-bar);backdrop-filter:blur(26px) saturate(190%) brightness(1.04);-webkit-backdrop-filter:blur(26px) saturate(190%) brightness(1.04);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1.5px 1px var(--ph-glass-hi),inset 0 -1px 2px var(--ph-inner),0 20px 36px -14px var(--ph-inner),var(--ph-drop)}
+.tabbar a.t{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;border-radius:28px;text-decoration:none;color:var(--ph-text2);-webkit-tap-highlight-color:transparent}
 .tabbar a.t:hover{text-decoration:none;color:var(--ph-text2)}
-.tabbar a.t svg{width:20px;height:20px}
+.tabbar a.t svg{width:29px;height:29px}
 .tabbar a.t.on{color:var(--ph-gold)}
 .tabbar a.t.on:hover{color:var(--ph-gold)}
-.tabbar a.t.on::before{content:"";position:absolute;inset:0;border-radius:24px;z-index:-1;background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1px 1px rgba(255,255,255,.35)}
+.tabbar a.t.on::before{content:"";position:absolute;inset:0;border-radius:28px;z-index:-1;background:rgba(255,255,255,.16);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1px 1px rgba(255,255,255,.4)}
 html[data-mode="light"] .tabbar a.t.on::before{background:var(--ph-glass-hi)}
 .quick{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -12px;padding:2px 12px 2px}
 .quick::-webkit-scrollbar{display:none}
@@ -862,7 +863,7 @@ body.composing .tabbar{display:none}
 .drawer.composer .card{background:var(--ph-glass);border:0;border-radius:18px;box-shadow:inset 0 0 0 1px var(--ph-edge),var(--ph-drop)}
 .drawer.composer .btn-gold{background:var(--ph-grad);color:var(--ph-accent-ink)}
 html[data-mode="light"] .drawer.composer .btn-gold{color:#fff}
-.toasts{left:12px;right:12px;bottom:80px;width:auto}
+.toasts{left:12px;right:12px;bottom:calc(92px + env(safe-area-inset-bottom));width:auto}
 .toast{background:var(--ph-bar);color:var(--ph-text)}
 .shell-phone .small,.shell-phone .faint,.shell-phone .muted,.shell-phone .hint{color:var(--ph-text2)}
 .shell-phone .empty h4,.shell-phone .empty p{color:var(--ph-text2)}
@@ -975,6 +976,19 @@ html[data-mode] .shell-phone button.model-change{flex:none;height:32px;min-heigh
 .setup-sub{font:500 13px/1.4 var(--ph-font);color:var(--ph-text2);margin:0}
 .setup-msg{min-height:0;font:600 13px/1.35 var(--ph-font);color:var(--ph-bad);margin:0}
 .setup-msg:empty{display:none}
+/* Monthly target card: Set Target centred when unset; small form (tokens + Current month / All months) */
+.tgt-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px}
+.tgt-top .eyebrow{margin:0}
+.tgt-center{display:flex;align-items:center;justify-content:center;min-height:72px}
+html[data-mode] .shell-phone button.tgt-set{height:44px;min-height:44px;padding:0 26px;border:0;border-radius:999px;background:var(--ph-grad);color:var(--ph-accent-ink);box-shadow:inset 0 1px 1px var(--ph-glass-hi),0 12px 26px -14px var(--ph-accent);font:700 16px/1 var(--ph-font);cursor:pointer}
+html[data-mode="light"] .shell-phone button.tgt-set{color:white}
+.tgt-form{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.tgt-lab{font:500 13px/1.2 var(--ph-font);color:var(--ph-text2)}
+.tgt-opts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.tgt-opt{display:flex;align-items:center;gap:7px;min-height:40px;padding:0 12px;border-radius:14px;background:var(--ph-field);box-shadow:inset 0 0 0 1px var(--ph-edge);font:600 13.5px/1 var(--ph-font);color:var(--ph-text);cursor:pointer}
+.tgt-opt input{accent-color:var(--ph-accent);margin:0}
+.tgt-hint{margin:0;font:500 12.5px/1.35 var(--ph-font);color:var(--ph-text2)}
+.tgt-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 
 /* app lock (pwa.js). The overlay hides #app until passed. */
 .lock-screen{position:fixed;inset:0;z-index:80;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:calc(24px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));background:var(--ph-bg);color:var(--ph-text);font-family:var(--ph-font);text-align:center;overflow:auto;animation:fade .2s ease both}
