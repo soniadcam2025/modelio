@@ -1,6 +1,7 @@
 // Onboarding registration and multiple full admins. Every Supabase and Resend call is a local mock.
 // - /api/register creates a full admin (app_metadata.shakhira_admin) with the service key only; the request can't
-//   set app_metadata; nothing is emailed; no session is issued; the password never appears in logs, audit or replies.
+//   set app_metadata; no session is issued; a congratulations email is sent (registration still succeeds if mail
+//   fails). The password never appears in that email, or in logs, audit or replies.
 // - Sessions are bound to the signed-in admin's Supabase user id, and Admin account, forgot password and resets act
 //   on that admin only. Sessions issued before binding keep working; they manage the account only while one admin exists.
 import assert from "node:assert/strict";
@@ -71,7 +72,22 @@ const login = async (e, email, password, ip) => { const r = await call(e, "/api/
 const reg = (over = {}) => ({ email: "Model.One@Inbox.io", name: "Asha", age: 21, gender: "female", password: "abc123", ...over });
 const linkIn = (mail) => /https:\/\/\S+?(?=["\s<]|$)/.exec(mail.text.split("\n").find((l) => l.includes("https://")))[0];
 
-test("register: creates a full admin with the service key only, sends no email, does not sign in", async () => {
+function assertSafeWelcome(mail, { name, password }) {
+  assert.equal(mail.subject, "Welcome to Modelio");
+  assert.match(mail.html, /Congratulations/);
+  assert.match(mail.html, new RegExp("Hi " + name));
+  assert.match(mail.html, /#050406/);
+  assert.match(mail.html, /https:\/\/tg\.lovcamx\.online\/static\/design\/icons\/icon-192\.png/);
+  assert.match(mail.html, /href="https:\/\/tg\.lovcamx\.online\/"/);
+  assert.match(mail.text, /Your Modelio account is ready/);
+  assert.match(mail.text, /Sign in: https:\/\/tg\.lovcamx\.online\//);
+  const blob = JSON.stringify(mail);
+  assert.equal(blob.includes(password), false, "welcome email never contains the password");
+  assert.equal(/#reset=|set-password|reset token|confirm-email|forgot/.test(blob), false, "welcome email is not a set-password or reset link");
+  assert.equal((mail.html.match(/https:\/\/tg\.lovcamx\.online\/[^"\s<]*/g) || []).every((u) => u === "https://tg.lovcamx.online/" || u.startsWith("https://tg.lovcamx.online/static/design/icons/")), true);
+}
+
+test("register: creates a full admin with the service key only, sends a congratulations email, does not sign in", async () => {
   const st = world(); const e = envFor();
   st.add("u-owner", "boss@mailbox.io", "Boss-pass-1", true, "2026-11-01T00:00:00Z");
   await withWorld(st, async (logs) => {
@@ -84,13 +100,41 @@ test("register: creates a full admin with the service key only, sends no email, 
     assert.deepEqual(create.body.user_metadata, { name: "Asha", age: 21, gender: "female" });
     assert.equal(create.body.email, "model.one@inbox.io");
     assert.equal(create.body.email_confirm, true);
-    assert.equal(st.mails.length, 0, "no welcome email (and so never a password by email)");
+    assert.equal(st.mails.length, 1, "one congratulations email");
+    assert.deepEqual(st.mails[0].to, ["model.one@inbox.io"]);
+    assertSafeWelcome(st.mails[0], { name: "Asha", password: "abc123" });
     const all = logs.join("\n") + JSON.stringify(await new Ops(e.__pg).auditEntries()) + r.text;
     assert.ok(!all.includes("abc123"), "password never logged, audited or returned");
     assert.ok(!all.includes("model.one@inbox.io"), "address only masked in audit/logs");
+    assert.ok(!all.includes(KEY), "Resend key is never logged");
     const s = await login(e, "model.one@inbox.io", "abc123");
     assert.ok(s, "the new admin signs in with that email and password");
     assert.equal((await call(e, "/api/overview", { s })).status, 200, "full admin panel");
+  });
+});
+
+test("register: still succeeds if congratulations email is skipped or Resend fails", async () => {
+  const st = world(); const e = envFor({ RESEND_API_KEY: "" });
+  st.add("u-owner", "boss@mailbox.io", "Boss-pass-1", true, "2026-11-01T00:00:00Z");
+  await withWorld(st, async () => {
+    const r = await call(e, "/api/register", { method: "POST", body: reg({ email: "skip@inbox.io" }) });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(st.mails.length, 0);
+    assert.ok(await login(e, "skip@inbox.io", "abc123"));
+  });
+  const fail = world();
+  const orig = fail.fetch;
+  fail.fetch = async (url, init) => {
+    if (String(url) === "https://api.resend.com/emails") return new Response(JSON.stringify({ name: "server_error" }), { status: 500 });
+    return orig(url, init);
+  };
+  const e2 = envFor();
+  fail.add("u-owner", "boss@mailbox.io", "Boss-pass-1", true, "2026-11-01T00:00:00Z");
+  await withWorld(fail, async () => {
+    const r = await call(e2, "/api/register", { method: "POST", body: reg({ email: "retry@inbox.io" }), ip: "2.2.2.2" });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(fail.mails.length, 0);
+    assert.ok(await login(e2, "retry@inbox.io", "abc123", "2.2.2.2"));
   });
 });
 
@@ -115,8 +159,11 @@ test("register: clear errors for an existing email, a bad email, under 18, gende
     const short = await call(e, "/api/register", { method: "POST", body: reg({ password: "ab12" }), ip: "3.3.3.3" });
     assert.deepEqual([short.status, short.json.error], [400, "Use at least 6 characters"]);
     assert.ok(!st.supabase.some((c) => c.method === "POST" && c.path === "/auth/v1/admin/users"), "nothing was created");
+    assert.equal(st.mails.length, 0, "failed attempts do not send a congratulations email");
     const ok = await call(e, "/api/register", { method: "POST", body: reg({ email: "plain@inbox.io", password: "letters123", age: 18, gender: "other" }), ip: "4.4.4.4" });
     assert.equal(ok.status, 200, "age 18 and a letters+numbers password are fine");
+    assert.equal(st.mails.length, 1);
+    assertSafeWelcome(st.mails[0], { name: "Asha", password: "letters123" });
   });
 });
 

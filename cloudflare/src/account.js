@@ -11,14 +11,14 @@
 // - Forgot password (Supabase mode + Resend): a single-use, one-hour link emailed to that admin's current address.
 //   Only an existing admin can be reset; forgot-password and email change never create or invite users.
 // - Registration (Supabase mode only, register()): creates a new admin through the admin API with the service key.
-//   app_metadata is set here, never taken from the request. No email is sent, and the password is never emailed,
-//   logged or audited.
+//   app_metadata is set here, never taken from the request. A congratulations email is sent after the account is
+//   created (registration still succeeds if mail is skipped or fails). The password is never emailed, logged or audited.
 // - Password mode: a new PBKDF2 hash is stored in settings ("auth:password_hash") and takes precedence over the
 //   DASHBOARD_PASSWORD_HASH secret. There is no email login in this mode.
 // Every change needs the current password, is rate-limited (shared with sign-in), audited without secrets, and
 // signs out all other sessions ("auth:sessions_after").
 import { SESSIONS_AFTER, constantTimeEqual, hashPassword, sessionsAfterKey, verifyPassword } from "./auth.js";
-import { mailConfigured, sendMail } from "./mail.js";
+import { mailConfigured, sendMail, welcomeMail } from "./mail.js";
 import { OpsError } from "./ops.js";
 
 export const PASSWORD_HASH_KEY = "auth:password_hash";
@@ -310,6 +310,8 @@ export class AdminAccount {
       throw new RegisterError("server", "Server issue. Please try again in a few minutes.", 503);
     }
     await this.ops.audit(mask(em), "account_register", "new admin registered (onboarding)");
+    // Congratulations email. Failure or a missing key never fails registration, and the password is never passed in.
+    await sendMail(this.env, { to: em, ...welcomeMail({ name: nm }), tag: "register_welcome" }, this.fetch);
     return { ok: true, user_id: r.data?.id || r.data?.user?.id || null };
   }
 
