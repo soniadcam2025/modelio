@@ -5,7 +5,7 @@ import { syncLiveBot } from "./live.js";
 // after an uncertain result. Media comes from the private R2 library; the old GitHub Actions poster's schedule
 // was removed (PR #17), so the R2 automatic posts own the 5 AM / 10 PM IST slots.
 
-import { OpsError } from "./ops.js";
+import { OpsError, contentHasSpoiler } from "./ops.js";
 import { TelegramError } from "./telegram.js";
 import { cleanKey, loadForTelegram, mediaKind, mediaSources, zoneAllowed } from "./r2media.js";
 
@@ -48,10 +48,12 @@ function markup(item, config) {
 // Automated photo/video posts (source auto: or manual:) are spoilers unless an admin turned the switch off.
 // Missing config means the default, which is on. Dashboard posts (no auto/manual source) are unchanged.
 export function shouldSpoiler(config, item) {
+  // A dashboard post can turn "Blur as spoiler" on for itself, even when the global auto-post switch is off.
+  if (contentHasSpoiler(item)) return true;
   if (config?.mediaSpoiler === false) return false;
   return /^(auto|manual):/.test(String(item?.source || ""));
 }
-const spoilerField = (config, item, kind) => (shouldSpoiler(config, item) && (kind === "photo" || kind === "video") ? { has_spoiler: true } : {});
+const spoilerField = (config, item, kind) => (shouldSpoiler(config, item) && (kind === "photo" || kind === "video" || kind === "animation") ? { has_spoiler: true } : {});
 
 export async function sendItem(tg, config, item, text) {
   const chat_id = targetChat(config, item.target);
@@ -80,7 +82,7 @@ export async function sendItem(tg, config, item, text) {
     switch (item.kind) {
       case "photo": return tg.upload("sendPhoto", { ...base, ...spoilerField(config, item, "photo") }, "photo", f.blob, f.name);
       case "video": return tg.upload("sendVideo", { ...base, ...spoilerField(config, item, "video"), supports_streaming: true }, "video", f.blob, f.name);
-      case "animation": return tg.upload("sendAnimation", base, "animation", f.blob, f.name);
+      case "animation": return tg.upload("sendAnimation", { ...base, ...spoilerField(config, item, "animation") }, "animation", f.blob, f.name);
       case "paid_media": return tg.upload("sendPaidMedia", { ...base, star_count: item.star_count,
         media: [{ type: f.mk === "image" ? "photo" : "video", media: "attach://file" }] }, "file", f.blob, f.name);
     }
@@ -89,7 +91,7 @@ export async function sendItem(tg, config, item, text) {
     case "text": case "promo": return tg.call("sendMessage", { chat_id, text, reply_markup, protect_content, parse_mode });
     case "photo": return tg.call("sendPhoto", { parse_mode, chat_id, photo: item.media_url, caption, reply_markup, protect_content, ...spoilerField(config, item, "photo") });
     case "video": return tg.call("sendVideo", { parse_mode, chat_id, video: item.media_url, caption, reply_markup, supports_streaming: true, protect_content, ...spoilerField(config, item, "video") });
-    case "animation": return tg.call("sendAnimation", { parse_mode, chat_id, animation: item.media_url, caption, reply_markup, protect_content });
+    case "animation": return tg.call("sendAnimation", { parse_mode, chat_id, animation: item.media_url, caption, reply_markup, protect_content, ...spoilerField(config, item, "animation") });
     case "poll": case "quiz": {
       const params = { chat_id, question: text, options: JSON.parse(item.options_json).map((t) => ({ text: t })),
         is_anonymous: true, allows_multiple_answers: !!item.multiple_answers, protect_content };

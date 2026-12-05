@@ -199,19 +199,39 @@ function drawer(title, body) {
 function escClose(e) { if (e.key === "Escape" && !document.querySelector(".composer")) closeDrawer(); }
 
 // Full-screen, centered workspace (Create / edit post). Uses the drawer classes so closeDrawer() closes it too.
-function composer(title, body) {
+// Back, Close, Cancel and Escape reuse the shared unsaved-changes modal (leaveModal) when the form was edited.
+async function composerLeave(isDirty, proceed) {
+  if (typeof isDirty === "function" && !isDirty()) { proceed(); return; }
+  const choice = await leaveModal({ page: null });
+  if (choice === "cancel") return;
+  proceed();
+}
+function composer(title, body, hooks = {}) {
   closeDrawer();
+  const ask = (fn) => composerLeave(hooks.isDirty, fn);
+  const close = () => ask(() => closeDrawer());
+  const goBack = () => ask(() => {
+    closeDrawer();
+    if (navIdx > 0) history.back();
+    else location.hash = "#overview";
+  });
   const bg = h("div", { class: "drawer-bg" });
-  const close = () => { if (confirm("Close the editor? Unsaved changes are lost.")) closeDrawer(); };
   const panel = h("div", { class: "drawer composer", role: "dialog", "aria-modal": "true", "aria-label": title },
-    h("div", { class: "composer-top" }, h("h1", {}, title), h("button", { type: "button", onclick: close, "aria-label": "Close" }, "✕ Close")), body);
+    h("div", { class: "composer-top" },
+      h("div", { class: "title-lead" },
+        h("button", { type: "button", class: "circle back-btn", "aria-label": "Back", onclick: goBack }, icon("chevl")),
+        h("h1", {}, title)),
+      h("button", { type: "button", class: "composer-close", "aria-label": "Close", onclick: close }, "✕ Close")), body);
   document.body.append(bg, panel);
   document.body.classList.add("composing");
-  const onKey = (e) => { if (e.key === "Escape" && document.querySelector(".composer") && !document.querySelector(".picker")) close(); };
+  const onKey = (e) => {
+    if (e.key === "Escape" && document.querySelector(".composer") && !document.querySelector(".picker") && !document.querySelector(".guard-bg")) close();
+  };
   document.addEventListener("keydown", onKey);
   new MutationObserver((_, obs) => { if (!panel.isConnected) { document.body.classList.remove("composing"); document.removeEventListener("keydown", onKey); obs.disconnect(); } })
     .observe(document.body, { childList: true });
   panel.querySelector("select, textarea, input")?.focus();
+  return { ask, close, goBack };
 }
 function closeDrawer() {
   document.querySelectorAll(".drawer, .drawer-bg").forEach((n) => n.remove());
@@ -935,7 +955,16 @@ function leaveModal(g) {
     const canSave = !!(g.page && g.page.save);
     const prev = document.activeElement;
     const done = (v) => { bg.remove(); document.removeEventListener("keydown", onKey, true); try { prev?.focus?.(); } catch { /* ignore */ } resolve(v); };
-    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); done("cancel"); } };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); done("cancel"); return; }
+      if (e.key !== "Tab") return;
+      const list = [...bg.querySelectorAll("button")].filter((el) => !el.disabled);
+      if (!list.length) return;
+      const i = list.indexOf(document.activeElement);
+      const next = e.shiftKey ? (i <= 0 ? list.length - 1 : i - 1) : (i === list.length - 1 || i < 0 ? 0 : i + 1);
+      e.preventDefault();
+      list[next].focus();
+    };
     const save = canSave ? h("button", { type: "button", class: "btn btn-gold", onclick: async () => {
       save.disabled = true; save.textContent = "Saving…";
       let ok = false;
@@ -1790,7 +1819,7 @@ function schedulePrompt(i) {
 }
 
 function editor(item, preset = {}) {
-  const v = item || { kind: "text", target: "public", options: ["", ""], ...preset };
+  const v = item || { kind: "photo", target: "public", options: ["", ""], ...preset };
   const kind = h("select", {}, Object.entries(KIND_LABEL).map(([k, l]) => h("option", { value: k, selected: k === v.kind }, l)));
   const target = h("select", {}, h("option", { value: "public", selected: v.target === "public" }, "Public channel"), h("option", { value: "group", selected: v.target === "group" }, "Free group"), h("option", { value: "vip", selected: v.target === "vip" }, "VIP channel"));
   // Other connected bots' own channels ("<bot id>|chat:<chat id>"); each bot can only post to its assigned channels.
@@ -1871,6 +1900,8 @@ function editor(item, preset = {}) {
   const expire = h("input", { type: "number", min: 5, max: 2880, placeholder: "e.g. 1440 for 24 hours", value: v.expire_after_minutes || "" });
   const hashtags = h("input", { maxlength: 420, placeholder: "#vip #newdrop", value: v.hashtags || "" });
   const protect = h("input", { type: "checkbox", checked: !!Number(v.protect_content || 0) });
+  const spoiler = h("input", { type: "checkbox", checked: !!v.has_spoiler });
+
   const html = h("input", { type: "checkbox", checked: v.parse_mode === "HTML" });
   let buttons = v.buttons_json ? JSON.parse(v.buttons_json) : v.button_text ? [{ text: v.button_text, url: v.button_url }] : [];
   const buttonsBox = h("div", {});
@@ -1913,6 +1944,8 @@ function editor(item, preset = {}) {
     close: field("Close automatically after (minutes)", closeAfter, "Results are saved for Analytics when the poll closes."),
     stars: field("Price in Stars", stars, "Each viewer unlocks it for this many Stars (Telegram's native paid media). It is NOT view-once: anyone who paid can open it again at any time. “Protected content” stops forwarding and saving in Telegram apps, but not screenshots or screen recording."),
     button: h("div", {}, h("h3", {}, "Buttons (optional, up to 6)"), buttonsBox, h("p", { class: "small muted" }, "Each button opens a link. VIP promotions without buttons get a “💎 Join VIP” button automatically.")),
+    spoiler: h("div", {}, h("label", { class: "inline field" }, spoiler, "Blur as spoiler"),
+      h("p", { class: "small muted" }, "Hides the photo, video or GIF behind a Telegram spoiler until someone taps it.")),
   };
   let mediaSection = null, buttonsSection = null;
   function syncSections() {
@@ -1931,6 +1964,7 @@ function editor(item, preset = {}) {
     groups.stars.hidden = k !== "paid_media";
     groups.button.hidden = ["poll", "quiz"].includes(k);
     groups.format.hidden = ["poll", "quiz"].includes(k);
+    groups.spoiler.hidden = !["photo", "video", "animation"].includes(k);
     groups.text.firstChild.textContent = ["poll", "quiz"].includes(k) ? "Question" : isMedia ? "Caption" : "Text";
     syncSections();
   }
@@ -1943,13 +1977,17 @@ function editor(item, preset = {}) {
       ? h("div", {}, h("strong", {}, text.value || "Question"), h("ul", {}, options.filter(Boolean).map((o, i) => h("li", {}, o, k === "quiz" && String(i) === correct.value ? " ✓" : ""))))
       : h("div", { class: "pre" }, html.checked ? renderTelegramHtml(text.value) : text.value || (useLib.checked ? "(caption from the library)" : ""), hashtags.value ? `\n\n${hashtags.value}` : "");
     const paid = k === "paid_media";
-    const shownMedia = paid && media ? h("div", { class: "paid-wrap" }, media, h("div", { class: "paid-overlay" }, h("span", {}, `⭐ Unlock for ${stars.value || "?"}`))) : media;
-    if (paid && media) media.removeAttribute("controls");
+    const blur = !paid && spoiler.checked && media && ["photo", "video", "animation"].includes(k);
+    let shownMedia = media;
+    if (paid && media) shownMedia = h("div", { class: "paid-wrap" }, media, h("div", { class: "paid-overlay" }, h("span", {}, `⭐ Unlock for ${stars.value || "?"}`)));
+    else if (blur) shownMedia = h("div", { class: "spoiler-wrap" }, media, h("div", { class: "spoiler-overlay" }, h("span", {}, "Spoiler")));
+    if ((paid || blur) && media) media.removeAttribute("controls");
     const btns = buttons.filter((b) => (b.text || "").trim());
     put(previewBox, h("div", { class: "small muted" }, `Preview · ${target.options[target.selectedIndex]?.text || ""}${html.checked ? " · formatted by Telegram" : ""}`),
       shownMedia, body,
       btns.length ? h("div", { class: "preview-buttons" }, btns.map((b) => h("div", {}, b.text))) : k === "promo" ? h("div", { class: "preview-buttons" }, h("div", {}, "💎 Join VIP")) : null,
       protect.checked ? h("div", { class: "small muted" }, "🔒 Protected: no forwarding or saving") : null,
+      blur ? h("div", { class: "small muted" }, "Blurred as a spoiler until someone taps it in Telegram") : null,
       paid ? h("p", { class: "small muted" }, "Paid media is not view-once: after paying, viewers can open it again.") : null,
       !["poll", "quiz"].includes(k) ? h("p", { class: "small muted" }, "Reactions under the post follow the channel's own reaction settings in Telegram (shown on Overview → Bot & channels).") : null);
   }
@@ -1958,7 +1996,7 @@ function editor(item, preset = {}) {
   kind.addEventListener("change", () => { show(); drawPreview(); showMediaName(); refreshFolderHint(); });
   target.addEventListener("change", () => { showMediaName(); refreshFolderHint(); });
   refreshFolderHint();
-  for (const el of [text, mediaUrl, stars, hashtags, target, protect, correct, html]) { el.addEventListener("input", drawPreview); el.addEventListener("change", drawPreview); }
+  for (const el of [text, mediaUrl, stars, hashtags, target, protect, spoiler, correct, html]) { el.addEventListener("input", drawPreview); el.addEventListener("change", drawPreview); }
   show();
   drawPreview();
 
@@ -1970,6 +2008,7 @@ function editor(item, preset = {}) {
     ...(can("post_expiry") ? { expire_after_minutes: expire.value || null } : {}),
     ...(can("hashtags") ? { hashtags: hashtags.value } : {}),
     ...(can("content_v2") ? { protect_content: protect.checked, repeat: repeat.value ? { every: repeat.value, count: repeatCount.value || null } : null } : {}),
+    has_spoiler: spoiler.checked && ["photo", "video", "animation"].includes(kind.value),
   });
   // mode: "draft" | "schedule" | "publish" | "preview"
   // One request at a time: every action button in the editor is disabled until the current one finishes.
@@ -2006,13 +2045,16 @@ function editor(item, preset = {}) {
       can("post_expiry") ? field("Delete automatically after (minutes)", expire, "Optional. 5 minutes to 48 hours (Telegram's limit for bots).") : h("span")),
     can("content_v2") ? repeatBox : null,
     can("content_v2") ? h("label", { class: "inline field" }, protect, "Protected content (no forwarding or saving in Telegram apps)") : null);
+  const initial = JSON.stringify(payload());
+  const isDirty = () => JSON.stringify(payload()) !== initial;
+  const cancelHome = () => composerLeave(isDirty, () => { closeDrawer(); location.hash = "#overview"; });
   composer(item ? `Edit post #${item.id}` : "Create post", h("form", { class: "composer-form", onsubmit: (e) => { e.preventDefault(); save(true); } },
     h("div", { class: "composer-head" }, field("Post type", kind), field("Channel", target)),
     h("div", { class: "composer-body" },
       h("div", { class: "composer-main" },
         section("Content", groups.text, groups.format, groups.lib, groups.poll, groups.multi, groups.quiz, groups.close, groups.stars,
           can("hashtags") ? field("Hashtags (optional)", hashtags, "Up to 10, added on a new line at the end. Not added to polls or quizzes.") : null),
-        groups.media.hidden !== undefined ? mediaSection = section("Media", groups.media) : null,
+        groups.media.hidden !== undefined ? mediaSection = section("Media", groups.media, groups.spoiler) : null,
         groups.button.hidden !== undefined ? buttonsSection = section("Buttons & links", groups.button) : null,
         settings),
       can("content_v2") ? h("aside", { class: "composer-preview" }, h("h2", {}, "Preview"), previewBox) : null),
@@ -2021,7 +2063,8 @@ function editor(item, preset = {}) {
       can("content_v2") ? h("button", { type: "button", onclick: () => save("preview") }, "Send preview to me") : null,
       h("span", { class: "spacer" }),
       h("button", { type: "submit" }, "Schedule"),
-      can("content_v2") ? h("button", { type: "button", class: "primary", onclick: () => save("publish") }, "Publish now") : null)));
+      can("content_v2") ? h("button", { type: "button", class: "primary", onclick: () => save("publish") }, "Publish now") : null,
+      h("button", { type: "button", class: "composer-cancel", onclick: cancelHome }, "Cancel"))), { isDirty });
   syncSections();
 }
 
