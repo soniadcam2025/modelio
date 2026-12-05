@@ -803,6 +803,13 @@ html[data-mode="light"] .ph-tile.g{background:rgba(166,124,24,.16);color:var(--p
 .shell-phone label.ios-switch.notify-row .tx{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
 .shell-phone label.ios-switch.notify-row .tx .small{font-size:11.5px;color:var(--ph-text3)}
 .shell-phone label.ios-switch.notify-row input:disabled{opacity:.45}
+/* Alert types sit as sub-rows under the Alerts allow row, greyed until this phone is allowed. */
+.notify-subs{display:block;padding:0 0 4px}
+.notify-subs .notify-sub{padding-left:48px;min-height:44px}
+.notify-subs .notify-sub::before{left:48px}
+.notify-subs.is-off,.notify-sub.is-off{opacity:.48}
+.notify-subs.is-off input,.notify-sub.is-off button{opacity:.55}
+.ph-list .notify-subs .notify-sub:first-child::before{content:"";position:absolute;top:0;left:48px;right:0;height:1px;background:var(--ph-sep)}
 /* iPhone-dock style bottom bar: floating inset rounded bar (not full width), 4 icon-only buttons. --ph-tabbar-bottom sits it closer to the screen edge (~half the previous 10px + safe-area gap) while still clearing the home indicator. Icons are 30px (was 26px, about +15%). The 44px active tile is left as-is: scaling it by the same ratio would overflow the 48px inner bar height (64px bar, 8px padding). */
 html{--ph-tabbar-bottom:max(6px, calc(env(safe-area-inset-bottom, 0px) - 12px))}
 .tabbar{position:fixed;z-index:35;left:18px;right:18px;bottom:var(--ph-tabbar-bottom);height:64px;border-radius:20px;padding:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;background:var(--ph-bar);backdrop-filter:blur(26px) saturate(190%) brightness(1.04);-webkit-backdrop-filter:blur(26px) saturate(190%) brightness(1.04);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1.5px 1px var(--ph-glass-hi),inset 0 -1px 2px var(--ph-inner),0 20px 36px -14px var(--ph-inner),var(--ph-drop)}
@@ -1239,6 +1246,42 @@ body.vw-open{overscroll-behavior:none}
 .bk-tbl tr:last-child td{border-bottom:0}
 .bk-actions,.bk-actions .acts,.vc-now .acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .bk-act,.bk-actions .btn,.vc-now .acts .btn,.vc-now .acts a{min-height:44px;min-width:44px;padding:0 12px;justify-content:center;border-radius:14px}
+
+/* ---------- Scheduled posts: status chips, search and a glass table ---------- */
+/* Full labels on a horizontally scrollable chip row (with a right-edge fade), never
+   a cramped 7-segment bar that clips “Scheduled” / “Simulated” / “Uncertain”. */
+.chip-scroll-wrap{position:relative;margin:0 0 10px}
+.chip-scroll{display:flex;flex-wrap:nowrap;gap:8px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 28px 6px 2px}
+.chip-scroll::-webkit-scrollbar{display:none}
+.chip-scroll-wrap::after{content:"";position:absolute;top:0;right:0;bottom:6px;width:28px;pointer-events:none;background:linear-gradient(to right,transparent,var(--ph-bg, var(--bg)))}
+.status-chip{flex:none;min-height:44px;padding:0 14px;border:0;border-radius:999px;background:var(--ph-field, rgba(255,255,255,.08));color:var(--ph-text2, var(--tx3));box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.14));font:600 13px/1 var(--ph-font, inherit);white-space:nowrap;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.status-chip-n{font:700 11px/1 var(--ph-font, inherit);opacity:.72;min-width:1em;text-align:center}
+.status-chip.on{background:var(--ph-grad);color:var(--ph-accent-ink);box-shadow:none}
+.status-chip.on .status-chip-n{opacity:.9}
+.posts-tools{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;align-items:center}
+.posts-search,.posts-filter{min-height:44px;padding:0 12px;border-radius:14px;border:0;background:var(--ph-field, rgba(255,255,255,.08));color:var(--ph-text, inherit);box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.14));font:500 13px/1.2 var(--ph-font, inherit);min-width:0}
+.posts-search{flex:1 1 160px}
+.posts-filter{flex:0 1 140px}
+.posts-wrap{overflow:auto;-webkit-overflow-scrolling:touch;max-height:min(70vh, 560px);border-radius:16px;background:var(--ph-glass, rgba(255,255,255,.06));box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.14)),inset 0 1px 1px var(--ph-glass-hi, rgba(255,255,255,.18));backdrop-filter:blur(16px) saturate(1.5);-webkit-backdrop-filter:blur(16px) saturate(1.5)}
+.posts-tbl{width:100%;min-width:720px;border-collapse:separate;border-spacing:0;font:500 12.5px/1.3 var(--ph-font, inherit)}
+.posts-tbl th,.posts-tbl td{padding:8px 10px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--ph-sep, rgba(255,255,255,.08))}
+.posts-tbl th{position:sticky;top:0;z-index:1;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;font-weight:800;color:var(--ph-text2, var(--tx3));background:color-mix(in srgb, var(--ph-bar, rgb(34, 28, 32)) 92%, transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);white-space:nowrap}
+.posts-tbl tbody tr:nth-child(even) td{background:rgba(255,255,255,.035)}
+.posts-tbl tr:last-child td{border-bottom:0}
+.posts-tbl th.posts-sticky,.posts-tbl td.posts-sticky{position:sticky;left:0;z-index:2;white-space:nowrap;background:color-mix(in srgb, var(--ph-bar, rgb(34, 28, 32)) 92%, transparent)}
+.posts-tbl th.posts-sticky{z-index:3}
+.posts-tbl tbody tr:nth-child(even) td.posts-sticky{background:color-mix(in srgb, var(--ph-bar, rgb(34, 28, 32)) 88%, rgba(255,255,255,.08))}
+.posts-tbl td.clip,.posts-clip{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.posts-sort{min-height:44px;padding:0 6px;margin:0;border:0;border-radius:10px;background:transparent;box-shadow:none;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.posts-sort.on{color:var(--ph-accent, var(--gold))}
+.posts-actions,.posts-actions .row{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;white-space:nowrap}
+.posts-actions .link,.posts-actions .btn{min-height:44px;padding:0 10px}
+.posts-status .posts-err{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.posts-card{overflow:hidden}
+@media (min-width:821px){
+  .chip-scroll-wrap::after{background:linear-gradient(to right,transparent,var(--bg))}
+  .posts-wrap{max-height:none}
+}
 
 /* Sign in with username, on Account & security */
 .un-row{min-height:44px}

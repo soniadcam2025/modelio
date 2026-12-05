@@ -53,5 +53,7 @@ test("This phone condenses Install, App lock, and Alerts into rows with inline c
   }
   assert.match(pwa, /}, "Allow"\)/);
   assert.match(pwa, /}, "Test"\)/);
+  assert.match(pwa, /class: "notify-subs"/, "the four switches and Test sit under the Alerts row");
+  assert.match(pwa, /disabled: !notif \|\| !on/, "toggles stay greyed until alerts are allowed");
   assert.match(pwa, /class: "pwa-lock"/, "PIN form replaces only the lock block");
 });

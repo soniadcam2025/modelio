@@ -394,16 +394,19 @@ function notificationsBlock() {
   }
   const rows = [row("bell", "Alerts", alertSub, alertEnd)];
   const prefs = (notif && notif.prefs) || {};
+  const subs = [];
   for (const [type, title, sub] of NOTIFY_ROWS) {
-    rows.push(h("label", { class: "ios-switch ph-row notify-row" },
+    subs.push(h("label", { class: "ios-switch ph-row notify-row notify-sub" + (on ? "" : " is-off") },
       h("span", { class: "tx" }, h("b", {}, title), h("span", { class: "small" }, sub)),
-      h("input", { type: "checkbox", role: "switch", checked: !!prefs[type], disabled: !notif, "aria-label": title, onchange: async (e) => {
+      h("input", { type: "checkbox", role: "switch", checked: !!prefs[type], disabled: !notif || !on, "aria-label": title, onchange: async (e) => {
         const want = e.target.checked;
         try { await setNotify(type, want); } catch (ex) { e.target.checked = !want; ui.toast(ex.message || "Not saved", true); }
       } })));
   }
-  rows.push(row("bell", "Test notification", on ? "Sends a real push to your phones" : "Allow alerts first",
-    h("button", { type: "button", class: "btn btn-sm", disabled: !on, onclick: () => testAlert().catch((e) => ui.toast(e.message, true)) }, "Test")));
+  subs.push(h("div", { class: "ph-row notify-sub" + (on ? "" : " is-off") },
+    h("span", { class: "tx" }, h("b", {}, "Test notification"), h("span", { class: "small" }, on ? "Sends a real push to your phones" : "Allow alerts first")),
+    h("span", { class: "ph-val" }, h("button", { type: "button", class: "btn btn-sm", disabled: !on, onclick: () => testAlert().catch((e) => ui.toast(e.message, true)) }, "Test"))));
+  rows.push(h("div", { class: "notify-subs" + (on ? "" : " is-off"), role: "group", "aria-label": "Alert types" }, subs));
   return [h("p", { class: "phone-sec" }, "Notifications"), h("section", { class: "card flush notify-card" }, h("div", { class: "ph-list" }, rows))];
 }
 
