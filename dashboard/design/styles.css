@@ -1282,3 +1282,11 @@ body.vw-open{overscroll-behavior:none}
   .chip-scroll-wrap::after{background:linear-gradient(to right,transparent,var(--bg))}
   .posts-wrap{max-height:none}
 }
+
+/* Sign in with username, on Account & security */
+.un-row{min-height:44px}
+.un-edit{margin-top:8px}
+.un-status{min-height:20px;margin:6px 0 0;font:600 12.5px/1.3 var(--ph-font, inherit)}
+.un-status.ok{color:var(--ph-good, var(--ok))}
+.un-status.bad{color:var(--ph-bad, var(--bad))}
+

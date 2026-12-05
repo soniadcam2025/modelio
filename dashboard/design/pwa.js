@@ -258,7 +258,7 @@ export function showLock() {
       let mode = "password";
       try { mode = (await ui.api("/api/health")).auth || "password"; } catch { /* offline: password field only */ }
       const msg = h("p", { class: "lock-msg", role: "alert" });
-      const email = mode === "supabase" ? h("input", { type: "text", autocomplete: "username", autocapitalize: "none", autocorrect: "off", spellcheck: "false", required: true, "aria-label": "Email or user ID" }) : null;
+      const email = mode === "supabase" ? h("input", { type: "text", autocomplete: "username", autocapitalize: "none", autocorrect: "off", spellcheck: "false", required: true, "aria-label": "Email or username" }) : null;
       const pw = h("input", { type: "password", autocomplete: "current-password", required: true, "aria-label": "Account password" });
       const submit = h("button", { type: "submit", class: "btn btn-gold" }, "Unlock");
       const form = h("form", { onsubmit: async (e) => {
@@ -273,7 +273,7 @@ export function showLock() {
           ui.toast("Unlocked. You can change the PIN in More → This phone.");
         } catch (ex) { msg.textContent = ex.message; submit.disabled = false; pw.value = ""; }
       } },
-        email ? ui.field("Email or user ID", email) : null,
+        email ? ui.field("Email or username", email) : null,
         ui.field("Account password", pw),
         submit);
       ui.put(card, ...header("Enter your account password. It is checked by the server and not saved on this phone."), form, msg,

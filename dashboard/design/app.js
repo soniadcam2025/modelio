@@ -664,12 +664,12 @@ async function renderLogin(message, notice) {
   const resetToken = (/^#reset=([a-f0-9]{64})$/.exec(location.hash || "") || [])[1];
   if (resetToken) return renderReset(resetToken);
   const withEmail = state.authMode === "supabase";
-  const inline = state.loginInline || ""; state.loginInline = ""; // wrong email, user ID or password: shown under the field
+  const inline = state.loginInline || ""; state.loginInline = ""; // wrong email, username or password: shown under the field
   // First visit on this device (Supabase sign-in only): onboarding first. It always has a Sign in link.
   if (withEmail && !message && !notice && !inline && !onboarded()) return renderOnboarding();
   const phone = isPhone();
   const prefill = state.loginPrefill || ""; state.loginPrefill = "";
-  const email = withEmail ? h("input", { id: "em", class: "inp" + (message || inline ? " err" : ""), type: "text", autocomplete: "username", autocapitalize: "none", autocorrect: "off", spellcheck: "false", required: true, placeholder: "Email or user ID", value: prefill, ...(inline ? { "aria-invalid": "true", "aria-describedby": "em-err" } : {}) }) : null;
+  const email = withEmail ? h("input", { id: "em", class: "inp" + (message || inline ? " err" : ""), type: "text", autocomplete: "username", autocapitalize: "none", autocorrect: "off", spellcheck: "false", required: true, placeholder: "Email or username", value: prefill, ...(inline ? { "aria-invalid": "true", "aria-describedby": "em-err" } : {}) }) : null;
   const emailErr = inline ? h("div", { class: "help err", role: "alert", id: "em-err" }, inline) : null;
   const pw = h("input", { id: "pw", class: "inp" + (message ? " err" : ""), type: "password", autocomplete: "current-password", required: true });
   const eye = h("button", { type: "button", class: "btn btn-sm btn-ghost btn-icon eye-btn", "aria-label": "Show password", onclick: () => {
@@ -696,7 +696,7 @@ async function renderLogin(message, notice) {
       renderLogin(wrong ? undefined : ex.message);
     }
   } },
-    withEmail ? h("div", { class: "field" }, h("label", { for: "em" }, "Email or user ID"), email, emailErr) : null,
+    withEmail ? h("div", { class: "field" }, h("label", { for: "em" }, "Email or username"), email, emailErr) : null,
     h("div", { class: "field" }, h("label", { for: "pw" }, "Password"), h("div", { class: "pw-wrap" }, pw, eye)),
     submit,
     withEmail && state.passwordReset ? h("button", { type: "button", class: "link center", onclick: () => renderForgot(email.value.includes("@") ? email.value : "") }, "Forgot password?") : null,
@@ -3576,8 +3576,110 @@ async function pageModelProfile(main) {
   paint();
 }
 
+
+// Own username for sign-in, on Account & security. Uses the same loginid keys as PR 47.
+function accountUsernameCard(initial) {
+  let cur = { username: initial.username || null, enabled: !!initial.enabled };
+  let on = cur.enabled;
+  const suggested = initial.suggested || "";
+  const info = infoControl("Sign in with username", "You can always sign in with your email. Turn this on to also sign in with a username.");
+  const sw = h("button", { type: "button", class: "switch", role: "switch", "aria-checked": String(on), "aria-label": "Sign in with username" });
+  const input = h("input", { id: "un-id", class: "inp", type: "text", maxlength: "64", autocomplete: "username", autocapitalize: "none",
+    autocorrect: "off", spellcheck: "false", placeholder: suggested || "Choose a username", "data-guard": true,
+    "aria-label": "Username", value: cur.enabled ? (cur.username || "") : (suggested || "") });
+  const status = h("div", { class: "un-status", role: "status", "aria-live": "polite" });
+  const note = h("div", { class: "help err", role: "alert" });
+  const save = h("button", { type: "button", class: "btn" }, "Save username");
+  const box = h("div", { class: "un-edit" },
+    h("div", { class: "field" }, h("label", { class: "lbl", for: "un-id" }, "Username"), input, status),
+    note, save);
+  let timer = 0, seq = 0;
+  const sameAsSaved = (v) => !!(cur.username && v.toLowerCase() === String(cur.username).toLowerCase());
+  const showStatus = (text, kind) => { status.textContent = text; status.className = "un-status" + (kind ? " " + kind : ""); };
+  const check = () => {
+    clearTimeout(timer);
+    const v = input.value.trim();
+    note.textContent = "";
+    if (!v) { showStatus(""); return; }
+    if (sameAsSaved(v)) { showStatus("Available", "ok"); return; }
+    if (v.includes("@")) { showStatus("Usernames can't be an email address.", "bad"); return; }
+    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(v)) { showStatus("Use 3 to 30 letters, numbers, dot, dash or underscore.", "bad"); return; }
+    showStatus("Checking…");
+    const n = ++seq;
+    timer = setTimeout(async () => {
+      try {
+        const r = await api("/api/account/username/available?username=" + encodeURIComponent(v));
+        if (n !== seq) return;
+        showStatus(r.available ? "Available" : (r.reason || "Taken"), r.available ? "ok" : "bad");
+      } catch (e) {
+        if (n !== seq) return;
+        showStatus(e.message || "Couldn't check", "bad");
+      }
+    }, 350);
+  };
+  const sync = () => {
+    box.hidden = !on;
+    sw.setAttribute("aria-checked", String(on));
+    if (on) {
+      if (!input.value.trim() && suggested) input.value = suggested;
+      check();
+    } else { clearTimeout(timer); showStatus(""); }
+  };
+  sw.addEventListener("click", async () => {
+    if (on && cur.enabled) {
+      const ok = await confirmModal({
+        title: "Turn off username sign-in?",
+        body: "You can still sign in with your email. This username will be freed for others to use.",
+        confirmLabel: "Turn off",
+        danger: true,
+      });
+      if (!ok) return;
+      note.textContent = "";
+      try {
+        const r = await api("/api/account/username", { method: "PUT", body: { enabled: false } });
+        cur = { username: r.username, enabled: !!r.enabled };
+        on = false;
+        input.value = suggested || "";
+        state.guard?.fields.delete(input);
+        toast("Username sign-in turned off");
+      } catch (ex) { note.textContent = ex.message; return; }
+    } else {
+      on = !on;
+      if (!on) { input.value = suggested || ""; state.guard?.fields.delete(input); }
+    }
+    sync();
+  });
+  input.addEventListener("input", check);
+  save.addEventListener("click", async () => {
+    note.textContent = "";
+    const v = input.value.trim();
+    if (!v) { note.textContent = "Enter a username."; input.focus(); return; }
+    save.disabled = true;
+    try {
+      const r = await api("/api/account/username", { method: "PUT", body: { username: v, enabled: true } });
+      cur = { username: r.username, enabled: !!r.enabled };
+      on = !!r.enabled;
+      input.value = r.username || v;
+      state.guard?.fields.delete(input);
+      toast("Username saved. You can sign in with it now.");
+      showStatus("Available", "ok");
+    } catch (ex) { note.textContent = ex.message; }
+    save.disabled = false;
+    sync();
+  });
+  sync();
+  return h("section", { class: "card un-card" },
+    infoHeading("h2", "Sign in with username", info),
+    info.panel,
+    h("div", { class: "lc-switch un-row" }, h("span", {}, "Sign in with username"), sw),
+    box);
+}
+
 async function pageAccount(main) {
-  const a = await api("/api/account");
+  const [a, un] = await Promise.all([
+    api("/api/account"),
+    api("/api/account/username").catch(() => ({ supported: false })),
+  ]);
   // Owner admin only: give people a user ID they can sign in with. The server answers 403 to everyone else (no card then).
   const idsCard = await (async () => {
     let users;
@@ -3648,6 +3750,7 @@ async function pageAccount(main) {
     catch (ex) { msg(soMsg, ex.message, true); }
   } }, soPw.node, soMsg, h("button", { type: "submit" }, "Sign out everywhere else"));
   const row = (k, v) => h("div", { class: "toggle-row" }, h("div", {}, k), h("div", { class: "small" }, v));
+  const usernameCard = un.supported ? accountUsernameCard(un) : null;
   put(main, head("Admin account", "Your single administrator login. Every change needs your current password."),
     h("section", { class: "card" }, h("h2", {}, "Account"),
       row("Sign-in method", a.mode === "supabase" ? "Email and password (Supabase Auth)" : "Password only"),
@@ -3657,6 +3760,7 @@ async function pageAccount(main) {
       row("Password last changed here", a.password_changed_at ? when(a.password_changed_at) : "not yet"),
       row("Other sessions last signed out", a.sessions_reset_at ? when(a.sessions_reset_at) : "never"),
       a.note ? h("p", { class: "small muted" }, a.note) : null),
+    usernameCard,
     h("div", { class: "grid two" },
       h("section", { class: "card" }, h("h2", {}, "Change password"), h("p", { class: "small muted" }, "At least 6 characters. Letters and numbers are fine. Other sessions are signed out afterwards."), pwForm),
       emailForm ? h("section", { class: "card" }, h("h2", {}, "Change email"),

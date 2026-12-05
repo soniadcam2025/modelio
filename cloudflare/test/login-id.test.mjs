@@ -16,7 +16,7 @@ import { makeD1 } from "./d1shim.mjs";
 
 const ORIGIN = "https://tg.lovcamx.online";
 const SECRET = "s".repeat(40);
-const GENERIC = { detail: "Incorrect email, user ID or password." };
+const GENERIC = { detail: "Incorrect email, username or password." };
 const DAY = 86400;
 const T0 = 1_900_000_000;
 const ZERO = "00000000-0000-0000-0000-000000000000";

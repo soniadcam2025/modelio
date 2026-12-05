@@ -13,7 +13,7 @@ import { SendOnlyTelegram } from "./telegram.js";
 import { bookingSummary, handleVcHostJoin, handleVcHostJoinById, handleVcJoin, handleVcWebhook, listBookings, loadVcConfig, refundBooking, registerVcWebhook, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, vcClient } from "./videocall.js";
 import { AdminAccount, AuthCheckError, LinkError, PASSWORD_HASH_KEY, RegisterError, resetSessionsFor } from "./account.js";
 import { emailAlert, listAdmins, mailConfigured, pickOwner } from "./mail.js";
-import { LoginIdError, clearLoginId, lookupLoginUid, readLoginIds, setLoginId } from "./loginid.js";
+import { LoginIdError, clearLoginId, lookupLoginUid, readLoginIds, setLoginId, normalizeUsername, usernameAvailable, usernameProblem } from "./loginid.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import { fetchMonthlyEarnings, fetchStudioModel, parseSetup, PRESET_STUDIOS, StripchatError, studioKeyConfigured } from "./stripchat.js";
 import { applyTarget, assertDailyReady, istMonthUtcRange, parseTargetBody, targetOut, TargetError } from "./target.js";
@@ -66,7 +66,7 @@ function clientAddress(request) {
 }
 
 // ---- Sign-in with an email or an admin-assigned user ID (loginid.js) ----
-const LOGIN_FAILED = "Incorrect email, user ID or password."; // the ONE message for every failed sign-in
+const LOGIN_FAILED = "Incorrect email, username or password."; // the ONE message for every failed sign-in
 const NO_USER = "00000000-0000-0000-0000-000000000000"; // never exists: Supabase answers 404
 const NO_ACCOUNT_EMAIL = "no-account@login.invalid"; // never exists: its password grant always fails (the "dummy hash check")
 
@@ -341,6 +341,71 @@ function routes() {
     await sensitive(c, () => account(c).verifyOnly(b.current_password));
     await c.ops.audit(c.actor, "account_signout_others", "all other sessions signed out");
     return resetSessions(c, { ok: true });
+  });
+
+  // ---- Own username for sign-in (same loginid: / loginidx: keys as the owner-admin IDs). ----
+  const modelSetupKey = (userId) => "model_setup" + (userId ? ":" + userId : "");
+  const readSuggestedUsername = async (ops, userId) => {
+    let v = null;
+    try { v = JSON.parse((await ops.getSetting(modelSetupKey(userId))) || "null"); } catch { v = null; }
+    const model = String(v?.model_username || "").trim().replace(/^@/, "");
+    return normalizeUsername(model);
+  };
+  const ownUsernameOut = async (c) => {
+    if (authMode(c.env) !== "supabase" || !c.userId) {
+      return { supported: false, username: null, enabled: false, suggested: null, suggested_source: null };
+    }
+    const rec = (await readLoginIds(c.ops)).get(String(c.userId));
+    const sug = await readSuggestedUsername(c.ops, c.userId);
+    return {
+      supported: true,
+      username: rec?.id || null,
+      enabled: rec?.enabled === true,
+      suggested: sug?.id || null,
+      suggested_source: sug ? "model_profile" : null,
+    };
+  };
+  const requireOwnUsername = (c) => {
+    if (authMode(c.env) !== "supabase" || !c.userId) {
+      throw new LoginIdError("Sign out and sign in again to set a username.", 403);
+    }
+  };
+  add("GET", "/api/account/username", async (c) => json(await ownUsernameOut(c)));
+  add("GET", "/api/account/username/available", async (c) => {
+    try { requireOwnUsername(c); }
+    catch (e) { if (e instanceof LoginIdError) return json({ error: e.message }, e.status); throw e; }
+    const raw = String(c.url.searchParams.get("username") ?? "").trim();
+    return json(await usernameAvailable(c.ops, raw, c.userId));
+  });
+  add("PUT", "/api/account/username", async (c) => {
+    try {
+      requireOwnUsername(c);
+      const b = await body(c.request);
+      const wanted = String(b.username ?? b.login_id ?? "").trim();
+      const enabled = b.enabled === true;
+      const by = c.actor || c.userId;
+      if (!enabled) {
+        const prev = await clearLoginId(c.ops, c.userId);
+        if (prev) await c.ops.audit(by, "username_clear", `id ${prev.id} sign-in off`);
+      } else {
+        if (!wanted) throw new LoginIdError("Enter a username before switching it on.");
+        const recs = await readLoginIds(c.ops);
+        const current = recs.get(String(c.userId));
+        const same = !!(current?.id && String(current.id).toLowerCase() === wanted.toLowerCase());
+        if (!same) {
+          const problem = usernameProblem(wanted);
+          if (problem) throw new LoginIdError(problem);
+        }
+        // An already-saved ID (including an older owner-assigned one) may be kept; new names use the 3–30 rule.
+        // setLoginId still enforces the shared 2–64 alphabet and claims the index atomically.
+        const r = await setLoginId(c.ops, c.userId, wanted, true, by, c.ops.now());
+        if (r.action !== "none") await c.ops.audit(by, r.action === "set" ? "username_set" : "username_toggle", `id ${r.record.id} sign-in on`);
+      }
+    } catch (e) {
+      if (e instanceof LoginIdError) return json({ error: e.message }, e.status);
+      throw e;
+    }
+    return json(await ownUsernameOut(c));
   });
   add("GET", "/api/bots", async (c) => json({ bots: await store(c).list(), permissions: PERMISSIONS }));
   add("POST", "/api/bots", async (c) => { const b = await body(c.request); await fresh(c, b); return json(await store(c).add(b.token, c.actor)); });
