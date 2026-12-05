@@ -218,8 +218,8 @@ test("bottom bar: icons only (labels kept as aria-label), four tabs, floating in
   assert.match(appJs, /M5 16\.75A7 7 0 1 1 15\.71 9/); // cloud-upload
   assert.equal(/unpkg\.com|cdn\.jsdelivr\.net|lucide\.dev\/dist/.test(appJs), false, "no Lucide CDN");
   assert.match(css, /\.tabbar\{left:calc\(18px \+ env\(safe-area-inset-left, 0px\)\);right:calc\(18px \+ env\(safe-area-inset-right, 0px\)\)\}/);
-  assert.match(css, /\.phone-scroll\{padding-bottom:calc\(94px \+ var\(--ph-tabbar-bottom\)\)\}/);
+  assert.match(css, /\.phone-scroll\{padding-bottom:calc\(112px \+ var\(--ph-tabbar-bottom\)\)\}/);
   assert.match(css, /html\[data-standalone="0"\] \.tabbar\{bottom:calc\(var\(--ph-tabbar-bottom\) \+ 56px\)\}/);
-  assert.match(css, /html\[data-standalone="0"\] \.phone-scroll\{padding-bottom:calc\(94px \+ var\(--ph-tabbar-bottom\) \+ 56px\)\}/);
+  assert.match(css, /html\[data-standalone="0"\] \.phone-scroll\{padding-bottom:calc\(112px \+ var\(--ph-tabbar-bottom\) \+ 56px\)\}/);
   assert.equal(/html\[data-standalone="1"\]/.test(css), false, "standalone keeps the base rule");
 })

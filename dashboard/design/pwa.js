@@ -355,25 +355,33 @@ async function paintSettings() {
   const row = (tileIcon, title, sub, end) => h("div", { class: "ph-row" },
     h("span", { class: "ph-tile" }, icon(tileIcon)),
     h("span", { class: "tx" }, h("b", {}, title), sub ? h("span", { class: "small" }, sub) : null),
-    end ? h("span", { class: "ph-val" }, end) : null);
+    end ? h("span", { class: "ph-val" }, Array.isArray(end) ? end : [end]) : null);
   const blocks = [h("p", { class: "phone-sec" }, "This phone")];
+  const rows = [];
 
-  // install
-  const install = [];
-  if (isStandalone()) install.push(row("download", "App installed", "Opened from your home screen", h("span", { class: "ph-pill good" }, "On")));
-  else if (deferredInstall) install.push(row("download", "Install app", "Opens full screen from your home screen, like an app."), h("div", { class: "pwa-actions" }, h("button", { type: "button", class: "btn btn-gold", onclick: promptInstall }, "Install Modelio")));
-  else if (isIOS()) install.push(row("download", "Add to Home Screen", null), h("p", { class: "pwa-note" }, "In Safari, tap Share, then Add to Home Screen. Open Modelio from the new icon."));
-  else install.push(row("download", "Add to Home screen", null), h("p", { class: "pwa-note" }, "In Chrome, open the ⋮ menu and tap Install app (or Add to Home screen)."));
-  blocks.push(h("section", { class: "card flush" }, h("div", { class: "ph-list" }, install)));
-
-  // lock
-  const lockBox = h("section", { class: "card flush" });
-  const lockRows = [row("lock", "App lock", hasPin ? "Needed to open the admin on this phone" : "Off. Anyone holding this unlocked phone can open the admin.", h("span", { class: "ph-pill" + (hasPin ? " good" : "") }, hasPin ? "On" : "Off"))];
-  if (!hasPin) {
-    lockRows.push(h("div", { class: "pwa-actions" }, h("button", { type: "button", class: "btn btn-gold", onclick: () => pinForm(lockBox, false) }, "Set up app lock")));
+  // install — one row, Install button inline when the browser can prompt
+  if (isStandalone()) rows.push(row("download", "App installed", "Opened from your home screen", h("span", { class: "ph-pill good" }, "On")));
+  else if (deferredInstall) rows.push(row("download", "Install app", "Opens full screen from your home screen", h("button", { type: "button", class: "btn btn-gold btn-sm", onclick: promptInstall }, "Install")));
+  else if (isIOS()) {
+    rows.push(row("download", "Add to Home Screen", null));
+    rows.push(h("p", { class: "pwa-note" }, "In Safari, tap Share, then Add to Home Screen. Open Modelio from the new icon."));
   } else {
+    rows.push(row("download", "Add to Home screen", null));
+    rows.push(h("p", { class: "pwa-note" }, "In Chrome, open the ⋮ menu and tap Install app (or Add to Home screen)."));
+  }
+
+  // lock — its own wrap so the PIN form does not replace Install or Alerts
+  const lockWrap = h("div", { class: "pwa-lock" });
+  const lockRows = [];
+  if (!hasPin) {
+    lockRows.push(row("lock", "App lock", "Off. Anyone holding this unlocked phone can open the admin.",
+      h("button", { type: "button", class: "btn btn-gold btn-sm", onclick: () => pinForm(lockWrap, false) }, "Set up")));
+  } else {
+    lockRows.push(row("lock", "App lock", "Needed to open the admin on this phone", h("span", { class: "ph-pill good" }, "On")));
     if (bioAvail) {
-      lockRows.push(h("label", { class: "ios-switch ph-row" }, "Fingerprint or face",
+      lockRows.push(h("label", { class: "ios-switch ph-row" },
+        h("span", { class: "ph-tile" }, icon("finger")),
+        h("span", { class: "tx" }, h("b", {}, "Fingerprint or face")),
         h("input", { type: "checkbox", role: "switch", checked: !!lock.cred, onchange: async (e) => {
           if (e.target.checked) {
             try { await registerBiometric(); ui.toast("Fingerprint or face is on"); } catch (ex) { e.target.checked = false; ui.toast(ex.message || "Not turned on", true); }
@@ -383,28 +391,34 @@ async function paintSettings() {
     } else {
       lockRows.push(h("p", { class: "pwa-note" }, "This phone or browser has no fingerprint or face unlock for websites. The PIN is used instead."));
     }
-    const after = h("select", { "aria-label": "Lock after", onchange: (e) => writeLock({ ...readLock(), after: Number(e.target.value) }) },
+    const after = h("select", { class: "pwa-select", "aria-label": "Lock after", onchange: (e) => writeLock({ ...readLock(), after: Number(e.target.value) }) },
       LOCK_AFTER.map(([sec, label]) => h("option", { value: String(sec), selected: Number(lock.after ?? 60) === sec }, label)));
-    lockRows.push(h("div", { class: "pwa-form" }, ui.field("Lock when the app is left", after)));
+    lockRows.push(h("div", { class: "ph-row" },
+      h("span", { class: "ph-tile" }, icon("lock")),
+      h("span", { class: "tx" }, h("b", {}, "Lock when the app is left")),
+      h("span", { class: "ph-val" }, after)));
     lockRows.push(h("div", { class: "pwa-actions" },
-      h("button", { type: "button", class: "btn", onclick: () => showLock() }, "Lock now"),
-      h("button", { type: "button", class: "btn", onclick: () => pinForm(lockBox, true) }, "Change PIN"),
-      h("button", { type: "button", class: "btn btn-danger", onclick: () => turnOffLock(lockBox) }, "Turn off")));
+      h("button", { type: "button", class: "btn btn-sm", onclick: () => showLock() }, "Lock now"),
+      h("button", { type: "button", class: "btn btn-sm", onclick: () => pinForm(lockWrap, true) }, "Change PIN"),
+      h("button", { type: "button", class: "btn btn-sm btn-danger", onclick: () => turnOffLock(lockWrap) }, "Turn off")));
   }
-  put(lockBox, h("div", { class: "ph-list" }, lockRows));
-  blocks.push(lockBox);
+  put(lockWrap, ...lockRows);
+  rows.push(lockWrap);
 
-  // alerts
+  // alerts (scaffolding already on this screen — kept, condensed onto the row)
   const perm = pushSupported() ? Notification.permission : "unsupported";
-  const alertRows = [row("bell", "Alerts", perm === "unsupported" ? (isIOS() && !isStandalone() ? "On iPhone, alerts work only after Add to Home Screen." : "Not supported in this browser.")
-    : !pushReady() ? "Server part not set up yet. Nothing is sent." : perm === "granted" ? "On for this phone" : "Off",
-  h("span", { class: "ph-pill" + (perm === "granted" ? " good" : "") }, perm === "granted" ? "Allowed" : perm === "denied" ? "Blocked" : "Off"))];
-  if (perm !== "unsupported") {
-    alertRows.push(h("div", { class: "pwa-actions" },
-      perm !== "granted" ? h("button", { type: "button", class: "btn", disabled: perm === "denied", onclick: () => enableAlerts().catch((e) => ui.toast(e.message, true)) }, "Allow alerts") : null,
-      perm === "granted" ? h("button", { type: "button", class: "btn", onclick: () => testAlert().catch((e) => ui.toast(e.message, true)) }, "Show a test alert") : null));
+  const alertSub = perm === "unsupported" ? (isIOS() && !isStandalone() ? "On iPhone, alerts work only after Add to Home Screen." : "Not supported in this browser.")
+    : !pushReady() ? "Server part not set up yet. Nothing is sent." : perm === "granted" ? "On for this phone" : "Off";
+  const alertEnd = [h("span", { class: "ph-pill" + (perm === "granted" ? " good" : "") }, perm === "granted" ? "Allowed" : perm === "denied" ? "Blocked" : "Off")];
+  if (perm !== "unsupported" && perm !== "granted") {
+    alertEnd.push(h("button", { type: "button", class: "btn btn-sm", disabled: perm === "denied", onclick: () => enableAlerts().catch((e) => ui.toast(e.message, true)) }, "Allow"));
   }
-  blocks.push(h("section", { class: "card flush" }, h("div", { class: "ph-list" }, alertRows)));
+  if (perm === "granted") {
+    alertEnd.push(h("button", { type: "button", class: "btn btn-sm", onclick: () => testAlert().catch((e) => ui.toast(e.message, true)) }, "Test"));
+  }
+  rows.push(row("bell", "Alerts", alertSub, alertEnd));
+
+  blocks.push(h("section", { class: "card flush" }, h("div", { class: "ph-list" }, rows)));
   put(settingsSlot, ...blocks);
 }
 

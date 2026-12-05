@@ -698,7 +698,7 @@ body{
 .amb i:nth-child(3){width:380px;height:380px;right:-150px;bottom:-80px;background:var(--ph-blob3)}
 .amb i:nth-child(4){width:230px;height:230px;left:20px;top:68%;background:var(--ph-blob1);opacity:.55}
 .phone-scroll,.login-phone-main{position:relative;z-index:1}
-.phone-scroll{padding-bottom:calc(94px + var(--ph-tabbar-bottom))}
+.phone-scroll{padding-bottom:calc(112px + var(--ph-tabbar-bottom))}
 /* Padding-top must include the status-bar safe area so the system clock stays visible above the header (iOS PWA + black-translucent). Fallback 0px keeps the calc valid when env() is missing. */
 .phone-top{padding:calc(12px + env(safe-area-inset-top, 0px)) 12px 0}
 .shell-phone .pv{padding:2px 12px 4px;gap:8px}
@@ -759,15 +759,16 @@ html[data-mode="dark"] .shell-phone .bar{background:linear-gradient(180deg,#FF8D
 .shell-phone .vc-hero .toggle-row>button.switch{position:absolute;right:0;top:0}
 .shell-phone a.btn.glassy,.shell-phone .btn.glassy{display:flex;width:100%;margin-top:8px;color:var(--ph-accent);background:var(--ph-glass);text-decoration:none;border-radius:16px}
 .shell-phone .signout{color:var(--ph-bad);width:100%;margin:8px 0 4px}
-.phone-sec{font:600 11px/1 var(--ph-font);letter-spacing:.04em;text-transform:uppercase;color:var(--ph-text2);margin:2px 4px 0}
+.phone-sec{font:600 11px/1 var(--ph-font);letter-spacing:.04em;text-transform:uppercase;color:var(--ph-text2);margin:0 4px}
 .ph-list{display:block}
-.ph-row{display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 12px;position:relative;color:var(--ph-text);text-decoration:none}
+.ph-row{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;position:relative;color:var(--ph-text);text-decoration:none}
 .ph-row:hover{text-decoration:none;color:var(--ph-text)}
-.appearance-h{min-height:0;padding:0 0 12px}
-.ph-list .ph-row+.ph-row::before{content:"";position:absolute;top:0;left:48px;right:0;height:1px;background:var(--ph-sep)}
+.ph-list .ph-row::before{content:"";position:absolute;top:0;left:48px;right:0;height:1px;background:var(--ph-sep)}
+.ph-list > .ph-row:first-child::before{content:none}
 .ph-row .tx{flex:1;min-width:0}
-.ph-row .tx b,.appearance-h b{display:block;font:500 15px/1.25 var(--ph-font);letter-spacing:-.01em}
-.ph-val{display:flex;align-items:center;gap:6px;color:var(--ph-text3)}
+.ph-row .tx b{display:block;font:500 14px/1.2 var(--ph-font);letter-spacing:-.01em}
+.ph-row .tx .small{display:block;margin-top:1px;color:var(--ph-text2);font:400 11.5px/1.25 var(--ph-font)}
+.ph-val{display:flex;align-items:center;gap:6px;color:var(--ph-text3);flex:none}
 .chev svg{width:16px;height:16px}
 .ph-tile{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;flex:none;background:rgba(255,107,158,.16);color:var(--ph-pink)}
 .ph-tile svg{width:16px;height:16px}
@@ -775,6 +776,19 @@ html[data-mode="dark"] .ph-tile.g{background:rgba(235,200,115,.16);color:var(--p
 html[data-mode="light"] .ph-tile{background:rgba(197,48,60,.10);color:var(--ph-pink)}
 html[data-mode="light"] .ph-tile.g{background:rgba(166,124,24,.16);color:var(--ph-gold)}
 .foot{font:400 12.5px/1.4 var(--ph-font);color:var(--ph-text2);margin:10px 4px 0;text-align:center}
+/* Compact phone Menu: tighter groups, one-row Appearance, subtle Sign out, dock clearance. */
+.menu-page,.menu-stack{display:flex;flex-direction:column;gap:10px}
+.menu-group,.pwa-slot{display:flex;flex-direction:column;gap:4px}
+.menu-lead{text-align:center;margin:0 8px !important}
+.appearance .foot{margin:0 12px 8px;font-size:11.5px}
+.shell-phone .seg.appearance-seg{width:auto;flex:1 1 168px;max-width:220px;min-width:0;margin:0;padding:2px}
+.shell-phone .seg.appearance-seg button{min-height:36px;height:36px;padding:0 4px;font-size:12px;justify-content:center}
+.signout-row{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;margin:0;padding:0;border:0;border-radius:14px;background:transparent;color:var(--ph-bad);font:500 14px/1 var(--ph-font);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.signout-row:active{background:var(--ph-glass)}
+.shell-phone label.ios-switch.ph-row{flex-direction:row;justify-content:flex-start;gap:8px;padding:0 12px;border-bottom:0;font:inherit}
+.shell-phone .ph-row .pwa-select,.shell-phone select.pwa-select{min-height:36px;height:36px;width:auto;max-width:42vw;padding:0 28px 0 10px;border-radius:10px;font:500 12.5px/1 var(--ph-font)}
+.shell-phone .ph-val .btn-sm{min-height:32px;height:32px;padding:0 10px;font-size:12.5px;border-radius:10px;width:auto;flex:none}
+.pwa-lock{display:block}
 /* iPhone-dock style bottom bar: floating inset rounded bar (not full width), 4 icon-only buttons. --ph-tabbar-bottom sits it closer to the screen edge (~half the previous 10px + safe-area gap) while still clearing the home indicator. Icons are 30px (was 26px, about +15%). The 44px active tile is left as-is: scaling it by the same ratio would overflow the 48px inner bar height (64px bar, 8px padding). */
 html{--ph-tabbar-bottom:max(6px, calc(env(safe-area-inset-bottom, 0px) - 12px))}
 .tabbar{position:fixed;z-index:35;left:18px;right:18px;bottom:var(--ph-tabbar-bottom);height:64px;border-radius:20px;padding:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;background:var(--ph-bar);backdrop-filter:blur(26px) saturate(190%) brightness(1.04);-webkit-backdrop-filter:blur(26px) saturate(190%) brightness(1.04);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1.5px 1px var(--ph-glass-hi),inset 0 -1px 2px var(--ph-inner),0 20px 36px -14px var(--ph-inner),var(--ph-drop)}
@@ -1020,10 +1034,10 @@ html[data-mode="light"] .shell-phone button.tgt-set{color:white}
 .lock-screen .lock-link{min-height:44px;background:none;border:0;color:var(--ph-accent);font:600 14px/1 var(--ph-font);cursor:pointer}
 .lock-screen .lock-link.bad{color:var(--ph-bad)}
 /* More → This phone (pwa.js) */
-.pwa-note{font:400 12.5px/1.4 var(--ph-font);color:var(--ph-text2);margin:0;padding:0 12px 10px}
+.pwa-note{font:400 12px/1.35 var(--ph-font);color:var(--ph-text2);margin:0;padding:4px 12px 8px;text-align:center}
 .pwa-form{display:flex;flex-direction:column;gap:8px;padding:4px 12px 12px}
-.pwa-actions{display:flex;flex-wrap:wrap;gap:8px;padding:0 12px 12px}
-.pwa-actions .btn{flex:1 1 auto}
+.pwa-actions{display:flex;flex-wrap:wrap;gap:6px;padding:6px 12px 8px}
+.pwa-actions .btn{flex:1 1 auto;min-height:44px}
 
 /* Fit the phone width (fluid, any phone; nothing here is a fixed 390px shell) with no sideways scroll, and respect the
    left/right safe areas. overflow-x:clip (not hidden) so no nested scroll container is created. */
@@ -1052,7 +1066,7 @@ html,body{max-width:100%}
    safe-area-inset-bottom, so the bar, the scroll padding and the toasts are lifted by 56px. */
 .tabbar{left:calc(18px + env(safe-area-inset-left, 0px));right:calc(18px + env(safe-area-inset-right, 0px))}
 html[data-standalone="0"] .tabbar{bottom:calc(var(--ph-tabbar-bottom) + 56px)}
-html[data-standalone="0"] .phone-scroll{padding-bottom:calc(94px + var(--ph-tabbar-bottom) + 56px)}
+html[data-standalone="0"] .phone-scroll{padding-bottom:calc(112px + var(--ph-tabbar-bottom) + 56px)}
 html[data-standalone="0"] .toasts{bottom:calc(82px + var(--ph-tabbar-bottom) + 56px)}
 
 /* Live models: two glass profile cards per row, image filling the card, LIVE pill + username overlay. */
