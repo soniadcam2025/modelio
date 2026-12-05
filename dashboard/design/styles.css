@@ -370,7 +370,7 @@ select.inp{appearance:none;-webkit-appearance:none;padding-right:40px;cursor:poi
 .tg-media{height:200px;position:relative;display:grid;place-items:center;background:#22313F;overflow:hidden;cursor:pointer;border:0;width:100%;padding:0}
 .tg-media .ph{position:absolute;inset:0;background:repeating-linear-gradient(45deg,#2a3b4b 0 14px,#24344a 14px 28px);transition:filter .6s var(--ease),transform .6s var(--ease)}
 .tg-media.spoil .ph{filter:blur(14px) saturate(.6);transform:scale(1.1)}
-.tg-media .dots{position:relative;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:rgba(0,0,0,.45);color:#fff;font-size:12px;font-weight:700;backdrop-filter:blur(8px)}
+.tg-media .dots{position:relative;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:rgba(0,0,0,.45);color:rgb(255,255,255);font-size:12px;font-weight:700;backdrop-filter:blur(8px)}
 .tg-cap{padding:10px 12px 8px;font-size:13.5px;color:#E9EEF3;line-height:1.45;white-space:pre-line}
 .tg-meta{display:flex;justify-content:flex-end;gap:6px;padding:0 12px 8px;font-size:11px;color:#7F94A8}
 
@@ -587,7 +587,7 @@ body.composing{overflow:hidden}
 .paid-wrap{position:relative;display:inline-block;overflow:hidden;border-radius:12px}
 .paid-wrap img,.paid-wrap video{filter:blur(14px) saturate(.7);transform:scale(1.06)}
 .paid-overlay{position:absolute;inset:0;display:grid;place-items:center}
-.paid-overlay span{background:rgba(0,0,0,.55);color:#fff;padding:8px 14px;border-radius:999px;font-weight:700}
+.paid-overlay span{background:rgba(0,0,0,.55);color:rgb(255,255,255);padding:8px 14px;border-radius:999px;font-weight:700}
 .preview-buttons{display:grid;gap:6px;margin-top:8px}
 .preview-buttons div{text-align:center;padding:8px;border-radius:10px;border:1px solid var(--line2);background:rgba(255,248,240,.05)}
 .post-preview .pre{white-space:pre-wrap}
@@ -624,7 +624,7 @@ body.composing{overflow:hidden}
 .pager button.btn.active{background:linear-gradient(180deg,#F1D9A9,#D4AD69);color:var(--gold-ink);border-color:transparent}
 .lightbox{position:fixed;inset:0;z-index:70;background:rgba(5,4,6,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:12px}
 .lightbox img,.lightbox video{max-width:100%;max-height:calc(100vh - 120px);border-radius:12px}
-.lightbox-bar{display:flex;gap:10px;align-items:center;color:#fff;width:min(100%,960px)}
+.lightbox-bar{display:flex;gap:10px;align-items:center;color:rgb(255,255,255);width:min(100%,960px)}
 .cal{display:grid;grid-template-columns:repeat(7,minmax(140px,1fr));gap:10px;min-width:0;overflow-x:auto}
 .cal-day{background:rgba(0,0,0,.22);border:1px solid var(--line);border-radius:16px;padding:10px;min-height:160px}
 .cal-day.today{border-color:rgba(230,200,143,.55)}
@@ -920,13 +920,13 @@ html[data-mode="light"] .type-chip.on{background:#fff;color:var(--ph-text)}
 .media-phone .menu-list button.danger,.media-phone .menu-list button.btn-danger{color:var(--ph-bad)}
 .media-phone .media-tile .thumb{position:relative;aspect-ratio:1;height:auto;border-radius:12px}
 .media-phone .media-grid.grid .media-tile .meta{display:none}
-.media-phone .media-grid.grid .kind-badge{position:absolute;left:6px;bottom:6px;z-index:1;padding:3px 7px;border-radius:8px;background:rgba(20,12,16,.55);color:#fff;font:600 10px/1.2 var(--ph-font)}
-.media-phone .media-tile .badge{position:absolute;top:6px;right:6px;z-index:1;width:22px;height:22px;margin:0;border-radius:11px;display:grid;place-items:center;background:rgba(20,12,16,.45);color:#fff;font-size:11px}
+.media-phone .media-grid.grid .kind-badge{position:absolute;left:6px;bottom:6px;z-index:1;padding:3px 7px;border-radius:8px;background:rgba(20,12,16,.55);color:rgb(255,255,255);font:600 10px/1.2 var(--ph-font)}
+.media-phone .media-tile .badge{position:absolute;top:6px;right:6px;z-index:1;width:22px;height:22px;margin:0;border-radius:11px;display:grid;place-items:center;background:rgba(20,12,16,.45);color:rgb(255,255,255);font-size:11px}
 .media-phone .tile-check{top:0;left:0;width:44px;height:44px;display:grid;place-items:center;padding:0;background:transparent;border-radius:0}
 .media-phone .tile-check input{width:18px;height:18px;min-height:18px}
 .media-phone .media-grid.grid .menu{top:0;right:0}
 .media-phone .media-grid.grid .media-tile:has(.badge) .menu{right:22px}
-.media-phone .menu-btn-dots{min-height:44px;width:44px;padding:0;border-radius:0;background:transparent;color:#fff;box-shadow:none;font-size:16px;text-shadow:0 1px 2px rgba(0,0,0,.65)}
+.media-phone .menu-btn-dots{min-height:44px;width:44px;padding:0;border-radius:0;background:transparent;color:rgb(255,255,255);box-shadow:none;font-size:16px;text-shadow:0 1px 2px rgba(0,0,0,.65)}
 .stage-foot{display:flex;flex-direction:column;gap:6px}
 .range-line{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;padding:0 4px}
 .range-line .range-next{min-height:44px;width:44px;padding:0;font-size:22px;color:var(--ph-text2)}
@@ -1004,8 +1004,8 @@ html[data-mode] .shell-phone button.model-change{flex:none;height:32px;min-heigh
 .setup-msg{min-height:0;font:600 13px/1.35 var(--ph-font);color:var(--ph-bad);margin:0}
 .setup-msg:empty{display:none}
 /* Monthly target card: Set Target centred when unset; small form (tokens + Current month / All months) */
-.tgt-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px}
-.tgt-top .eyebrow{margin:0}
+.tgt-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:35px}
+.tgt-top .eyebrow{margin:0;flex:0 1 auto;min-width:0}
 .tgt-center{display:flex;align-items:center;justify-content:center;min-height:72px}
 html[data-mode] .shell-phone button.tgt-set{height:44px;min-height:44px;padding:0 26px;border:0;border-radius:999px;background:var(--ph-grad);color:var(--ph-accent-ink);box-shadow:inset 0 1px 1px var(--ph-glass-hi),0 12px 26px -14px var(--ph-accent);font:700 16px/1 var(--ph-font);cursor:pointer}
 html[data-mode="light"] .shell-phone button.tgt-set{color:white}
@@ -1015,8 +1015,13 @@ html[data-mode="light"] .shell-phone button.tgt-set{color:white}
 .tgt-opt{display:flex;align-items:center;gap:7px;min-height:40px;padding:0 12px;border-radius:14px;background:var(--ph-field);box-shadow:inset 0 0 0 1px var(--ph-edge);font:600 13.5px/1 var(--ph-font);color:var(--ph-text);cursor:pointer}
 .tgt-opt input{accent-color:var(--ph-accent);margin:0}
 .tgt-hint{margin:0;font:500 12.5px/1.35 var(--ph-font);color:var(--ph-text2);text-align:center}
-.tgt-daily{display:flex;justify-content:flex-start;margin:10px 0 0}
-.tgt-daily-pill{height:22px;padding:0 10px;border-radius:11px;background:var(--ph-field);box-shadow:inset 0 0 0 1px var(--ph-accent);color:var(--ph-accent);font:700 11px/22px var(--ph-font)}
+/* Daily target pill: liquid-glass base, red-to-yellow fill (#8b0000 through #f5f50a, as rgb) that covers the pill at 100%, text always on top. */
+.tgt-daily-pill{position:relative;isolation:isolate;overflow:hidden;flex:0 1 auto;display:inline-flex;align-items:center;max-width:min(245px,70%);height:35px;padding:0 14px;border-radius:999px;background:linear-gradient(135deg,rgba(255,255,255,.30) 0%,rgba(245,158,11,.12) 40%,rgba(245,158,11,.04) 100%);-webkit-backdrop-filter:blur(12px) saturate(1.8) brightness(1.15) contrast(1.05);backdrop-filter:blur(12px) saturate(1.5) brightness(1.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.45),inset 1.5px 1.5px 0 rgba(255,255,255,.5),inset 0 0 14px rgba(255,255,255,.2),0 0 16px rgba(139,0,0,.28),0 8px 32px rgba(0,0,0,.2)}
+.tgt-daily-fill{position:absolute;inset:0 auto 0 0;width:0;max-width:100%;border-radius:inherit;background:linear-gradient(90deg,rgb(139,0,0) 0%,rgb(196,16,16) 22%,rgb(225,29,72) 42%,rgb(249,115,22) 68%,rgb(245,245,10) 100%);background-size:200% 100%;animation:tgt-daily-move 5s linear infinite;pointer-events:none;z-index:0}
+.tgt-daily-text{position:relative;z-index:1;display:inline-flex;align-items:baseline;gap:4px;color:rgb(255,255,255);font:700 13px/1 var(--ph-font);white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.55),0 0 8px rgba(0,0,0,.35)}
+.tgt-daily-text small{font:800 11px/1 var(--ph-font)}
+@keyframes tgt-daily-move{0%{background-position:0% 50%}100%{background-position:100% 50%}}
+@media (prefers-reduced-motion:reduce){.tgt-daily-fill{animation:none}}
 .tgt-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 
 /* app lock (pwa.js). The overlay hides #app until passed. */

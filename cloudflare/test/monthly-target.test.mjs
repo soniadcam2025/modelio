@@ -185,8 +185,17 @@ test("Model Profile Setup is a Live cam row; both home Change links are gone; Da
   assert.equal(appJs.includes('onChange: () => openOverlay("form")'), false, "no Change on the handle chip");
   assert.equal(/onclick: openForm }, "Change"/.test(appJs), false, "no Change on the monthly target card");
   assert.match(appJs, /location\.hash = "#modelprofile"/);
-  assert.match(appJs, /Daily Target · \$\{num\(target\.daily_tokens\)\}/);
+  assert.match(appJs, /function dailyFillPercent\(achieved, target\)/);
+  assert.match(appJs, /h\("small", \{\}, "Daily"\)/);
+  assert.match(appJs, /\$\{shown\}\/\$\{num\(target\.daily_tokens\)\} tk/);
+  assert.match(appJs, /tcard\.setDailyEarnings\(r\.daily_earnings/);
+  assert.match(appJs, /eyebrow\(dailyPill\(\)\)/);
   assert.match(css, /\.tgt-daily-pill\{/);
+  assert.match(css, /linear-gradient\(135deg,rgba\(255,255,255,\.30\)/);
+  assert.match(css, /linear-gradient\(90deg,rgb\(139,0,0\)/);
+  assert.match(css, /rgb\(245,245,10\) 100%/);
+  assert.match(css, /@keyframes tgt-daily-move/);
+  assert.match(css, /prefers-reduced-motion:reduce\)\{\.tgt-daily-fill\{animation:none\}/);
   assert.match(css, /\.tgt-hint\{[^}]*text-align:center/);
 });
 

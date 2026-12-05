@@ -1041,12 +1041,33 @@ function memberSinceValue(mmYYYY) {
 // (monthly_earnings from /api/model-stats, read by the Worker from the studio models-earnings endpoint), NOT the lifetime
 // Token balance. Unknown (not loaded, or the earnings call failed) shows "—", never a made-up 0; a real 0 shows 0.
 // Editing (the former Change / in-card form) now lives on Model Profile Setup. "Set Target" opens that page.
-// When Daily target is on, a small pill shows the fixed daily figure (monthly target / working days, rounded up).
+// When Daily target is on, a liquid-glass pill in the card's top-right shows "Daily <achieved>/<target> tk".
+// The red-to-yellow fill width is today's achieved / daily target, clamped 0–100% (full cover at 100%).
+// Unknown earnings show "Daily —/<target> tk" with an empty fill, never a made-up 0.
+function dailyFillPercent(achieved, target) {
+  if (typeof achieved !== "number" || !Number.isFinite(achieved) || achieved < 0) return 0;
+  if (!Number.isInteger(target) || target < 1) return 0;
+  return Math.min(100, Math.max(0, (achieved / target) * 100));
+}
 function monthlyTargetCard({ onRetry } = {}) {
   const el = h("section", { class: "card tgt-card", "aria-labelledby": "tgt-h" });
   let target; // undefined = still loading; { tokens: null } = unset for this month
   let earned; // undefined = not loaded yet, null = couldn't load, number = this month's earnings so far
   let earnErr = null; // short message when the earnings read failed
+  let dailyEarned; // undefined = not loaded yet, null = couldn't load, number = today's tokens (target day)
+  const dailyOn = () => target && target.daily_enabled && Number.isInteger(target.daily_tokens) && target.daily_tokens >= 1;
+  const dailyPill = () => {
+    if (!dailyOn()) return null;
+    const known = typeof dailyEarned === "number";
+    const fill = dailyFillPercent(known ? dailyEarned : null, target.daily_tokens);
+    const shown = known ? num(dailyEarned) : DASH;
+    const label = known
+      ? `Daily ${shown} of ${num(target.daily_tokens)} tokens`
+      : `Daily target ${num(target.daily_tokens)} tokens, earnings unavailable`;
+    return h("span", { class: "tgt-daily-pill", "aria-label": label },
+      h("span", { class: "tgt-daily-fill", style: `width:${fill}%`, "aria-hidden": "true" }),
+      h("span", { class: "tgt-daily-text" }, h("small", {}, "Daily"), ` ${shown}/${num(target.daily_tokens)} tk`));
+  };
   const eyebrow = (...extra) => h("div", { class: "tgt-top" }, h("p", { class: "eyebrow", id: "tgt-h" }, "Monthly target"), ...extra);
   const goSetup = () => { location.hash = "#modelprofile"; };
 
@@ -1060,9 +1081,8 @@ function monthlyTargetCard({ onRetry } = {}) {
     const known = typeof earned === "number";
     const pct = known ? Math.min(100, Math.round((earned / target.tokens) * 100)) : 0;
     const step = Math.min(100, Math.max(0, Math.round(pct / 5) * 5));
-    const dailyOn = target.daily_enabled && Number.isInteger(target.daily_tokens) && target.daily_tokens >= 1;
     put(el,
-      eyebrow(),
+      eyebrow(dailyPill()),
       h("div", { class: "tgt-row" },
         h("p", {}, h("span", { class: "numgrad" }, known ? num(earned) : DASH), h("span", { class: "tgt-of" }, ` / ${num(target.tokens)} tokens`)),
         h("b", { class: "tgt-pct" }, known ? `${pct}%` : DASH)),
@@ -1070,9 +1090,6 @@ function monthlyTargetCard({ onRetry } = {}) {
         ...(known ? { "aria-valuenow": String(pct) } : {}) },
         h("i", { class: `w-${step}` })),
       h("p", { class: "tgt-rem" }, icon("stack"), `${known ? num(Math.max(0, target.tokens - earned)) : DASH} remaining`),
-      dailyOn ? h("p", { class: "tgt-daily" },
-        h("span", { class: "ph-pill tgt-daily-pill", "aria-label": `Daily target ${num(target.daily_tokens)} tokens` },
-          `Daily Target · ${num(target.daily_tokens)}`)) : null,
       earnErr ? h("div", { class: "tgt-err", role: "alert" }, h("span", {}, earnErr),
         onRetry ? h("button", { type: "button", class: "model-change", onclick: onRetry }, "Retry") : null) : null);
   }
@@ -1084,6 +1101,11 @@ function monthlyTargetCard({ onRetry } = {}) {
     setEarnings(value, error = null) {
       earned = Number.isFinite(value) && value >= 0 ? value : null;
       earnErr = earned === null ? error : null;
+      paint();
+    },
+    // value: today's achieved tokens (number) or null when unknown. A missing read leaves the fill empty.
+    setDailyEarnings(value, error = null) {
+      dailyEarned = Number.isFinite(value) && value >= 0 ? value : null;
       paint();
     },
   };
@@ -1338,9 +1360,11 @@ async function pageHome(main) {
       model = { setup: r, stats: r.stats, error: null };
       // This month's earnings only (never stats.tokens, the lifetime balance). Kept in the card, so a target save keeps it.
       tcard.setEarnings(r.monthly_earnings, r.monthly_earnings_error || "Couldn't load this month's earnings.");
+      tcard.setDailyEarnings(r.daily_earnings, r.daily_earnings_error || "Couldn't load today's earnings.");
     } catch (e) {
       model = { ...model, stats: null, error: `Couldn't load live figures: ${e.message}` };
       tcard.setEarnings(null);
+      tcard.setDailyEarnings(null);
     }
     paintModel();
   }
@@ -3151,7 +3175,7 @@ async function pageModelProfile(main) {
       h("div", { class: "tgt-opts", role: "radiogroup", "aria-label": "Apply target to" }, opts), hint),
     card("Working days this month", `How many days you will work in ${monthLabel}. From 1 to ${daysInMonth}.`,
       h("label", { class: "tgt-lab", for: "mp-days" }, "Working days"), daysIn),
-    card("Daily target", "When this is on, Home shows a Daily Target pill. The figure is your monthly target divided by working days, rounded up to a whole token.",
+    card("Daily target", "When this is on, Home shows a Daily progress pill with today's tokens against the daily figure (monthly target divided by working days, rounded up).",
       h("div", { class: "lc-switch" }, h("span", {}, "Daily target"), sw), live),
     msg, saveBtn);
   paint();
