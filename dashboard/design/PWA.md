@@ -115,33 +115,34 @@ time it is opened. The theme button has gone from the Overview header to match t
   data stays network-only, as the API already sends `Cache-Control: no-store`.
 - Desktop loads nothing new: `pwa.js` is a dynamic import used only at phone width.
 
-## Push alerts: what is still needed on the server
+## Push notifications (Menu → Notifications)
 
-Client scaffolding is done:
-- The permission prompt.
-- The subscribe call (only when `PUSH_PUBLIC_KEY` and `PUSH_SUBSCRIBE_URL` are set in `pwa.js`).
-- The `push` and `notificationclick` handlers in `sw.js`. Clicks open only same-site paths.
-- "Show a test alert", which is local and not sent by any server.
+Web Push is sent by the Worker itself (`cloudflare/src/push.js`), with no third-party service: a VAPID ES256 JWT
+(RFC 8292) and `aes128gcm` payload encryption (RFC 8291), both with WebCrypto.
 
-**Nothing is sent today.** To finish it:
+- **Keys.** `VAPID_PRIVATE_KEY` is a Worker **secret** (base64url P-256 scalar). `VAPID_PUBLIC_KEY` and
+  `VAPID_SUBJECT` (`mailto:noreply@lovcamx.online`) are plain variables. The phone gets the public key from
+  `GET /api/notifications` (also `GET /api/push/config`); it is never hard-coded and the private key never leaves the Worker.
+- **Storage (no schema change).** `settings` rows `push:<userId>:<hash>` (one per phone: endpoint, p256dh, auth) and
+  `notify:<userId>` (four switches, all off by default). Once-only sends are claimed in `reminders_sent` (`push:…`).
+  Only Apple, FCM, Mozilla and Windows push hosts are accepted. A 404/410 from the push service deletes the row.
+- **API** (session + CSRF): `GET/PUT /api/notifications`, `POST/DELETE /api/push/subscriptions`, `POST /api/push/test`
+  (a real server push to every phone on the account), `GET /api/daily-progress`.
+- **Menu → Notifications:** Alerts (Allow subscribes this phone; on iPhone it must be tapped inside the Home Screen app),
+  four switches, and Test notification.
 
-1. **VAPID keys.** Generate one P-256 key pair.
-   - Put the **public** key (base64url) in `PUSH_PUBLIC_KEY` in `pwa.js`.
-   - Store the **private** key only as a Worker secret, e.g. `wrangler secret put VAPID_PRIVATE_KEY`, plus
-     `VAPID_SUBJECT = mailto:…`. Never commit it.
-2. **Storage.** A `push_subscriptions` table (endpoint unique, p256dh, auth, created_at, last_ok_at) in
-   Supabase/D1, with a migration.
-3. **API.**
-   - `POST /api/push/subscriptions` and `DELETE /api/push/subscriptions` behind the existing session + CSRF checks.
-   - Accept only `https` endpoints of known push services (FCM, Mozilla, Apple).
-   - Then set `PUSH_SUBSCRIBE_URL`.
-4. **Sender in the Worker.** Web Push (RFC 8030), with aes128gcm payload encryption (RFC 8291) and a VAPID ES256 JWT
-   (RFC 8292), using WebCrypto. Delete a subscription when it gets a 404 or 410.
-5. **Triggers.** From the existing scheduler, send counts only, e.g. `{"title":"2 posts failed","url":"/#content"}`.
-   No member names, usernames, per-person amounts or secrets in payloads.
-6. **iPhone.** Web Push works only for the installed home-screen app (iOS 16.4+).
+| Switch | When |
+| --- | --- |
+| Daily target vs achieved | In-app notice once per target day when Home opens (not a push). |
+| Video call booked | Push on a real paid booking only: "You have a Video call request pending at 10:30am (IST)". No fan name. |
+| Auto-post problems | Push when an R2 auto-post fails to send or a slot is skipped because no file is left. Ordinary scheduled posts are not included. |
+| Daily target not complete | Push at 2:00 AM IST (checked 20:30–20:44 UTC by the existing every-minute cron) when Daily target is on and today's earnings are below the daily figure: "Complete Daily Target" with the tokens due. Skipped when earnings can't be read. |
 
-The CSP needs no change: the browser talks only to its own push service, and the server sends.
+The **target day** runs 05:30 IST to 05:29:59 IST the next morning, which is exactly one UTC calendar day
+(`cloudflare/src/daily.js`). Today's earnings use the same Stripchat models-earnings endpoint as the monthly card.
+
+**iPhone:** iOS 16.4+, Modelio added to the Home Screen and opened from that icon, then Menu → Notifications → Allow.
+iOS may drop the subscription if the app is not used for a long time; opening the Menu re-registers it.
 
 ## Test locally (no deploy)
 

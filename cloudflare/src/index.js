@@ -16,9 +16,10 @@ import { emailAlert, listAdmins, mailConfigured, pickOwner } from "./mail.js";
 import { LoginIdError, clearLoginId, lookupLoginUid, readLoginIds, setLoginId } from "./loginid.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import { fetchMonthlyEarnings, fetchStudioModel, parseSetup, PRESET_STUDIOS, StripchatError, studioKeyConfigured } from "./stripchat.js";
-import { getDailyEarnings } from "./daily.js";
 import { applyTarget, assertDailyReady, istMonthUtcRange, parseTargetBody, targetOut, TargetError } from "./target.js";
 import { featuredModel, listLiveModels, LiveModelsError, readSetup as readLiveCam, saveSetup as saveLiveCam, setupOut as liveCamOut } from "./livemodels.js";
+import { deleteSubscription, listSubscriptions, NOTIFY_LABELS, NOTIFY_TYPES, notifyType, parseSubscription, PushError, pushConfigured, pushToUser, readPrefs, saveSubscription, savePrefs, vapidConfig } from "./push.js";
+import { dailyProgress, getDailyEarnings, runDailyIncomplete } from "./daily.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
 
 const SESSION_COOKIE = "sb_session";
@@ -802,6 +803,50 @@ function routes() {
     } catch (e) { return liveFail(e); }
   });
 
+  // ---- Push notifications (push.js). Each signed-in admin saves their own phones and switches in settings. ----
+  const pushFail = (e) => { if (e instanceof PushError) return json({ error: e.message }, e.status); throw e; };
+  const notifyOut = async (c) => {
+    const subs = await listSubscriptions(c.ops, c.userId);
+    return { configured: pushConfigured(c.env), public_key: vapidConfig(c.env)?.publicKey || null, devices: subs.length,
+      prefs: await readPrefs(c.ops, c.userId), labels: NOTIFY_LABELS };
+  };
+  // The VAPID PUBLIC key only (safe to share; the phone subscribes with it). Never the private key.
+  add("GET", "/api/push/config", async (c) => json({ configured: pushConfigured(c.env), public_key: vapidConfig(c.env)?.publicKey || null }), { auth: false });
+  add("GET", "/api/notifications", async (c) => json(await notifyOut(c)));
+  add("PUT", "/api/notifications", async (c) => {
+    const b = await body(c.request);
+    const patch = {};
+    for (const t of NOTIFY_TYPES) if (Object.prototype.hasOwnProperty.call(b, t)) patch[t] = b[t] === true;
+    const prefs = await savePrefs(c.ops, c.userId, patch);
+    await c.ops.audit(c.actor, "notifications", NOTIFY_TYPES.map((t) => `${t} ${prefs[t] ? "on" : "off"}`).join(", "));
+    return json(await notifyOut(c));
+  });
+  add("POST", "/api/push/subscriptions", async (c) => {
+    try {
+      if (!pushConfigured(c.env)) throw new PushError("Push isn't set up on the server yet.", 503);
+      await saveSubscription(c.ops, c.userId, parseSubscription(await body(c.request)), c.ops.now());
+      return json(await notifyOut(c));
+    } catch (e) { return pushFail(e); }
+  });
+  add("DELETE", "/api/push/subscriptions", async (c) => {
+    const b = await body(c.request);
+    await deleteSubscription(c.ops, c.userId, b.endpoint);
+    return json(await notifyOut(c));
+  });
+  // A real push from the server to every phone of the signed-in admin (not a local notification).
+  add("POST", "/api/push/test", async (c) => {
+    if (!pushConfigured(c.env)) return json({ error: "Push isn't set up on the server yet." }, 503);
+    const r = await pushToUser(c.env, c.ops, c.userId, { title: "Modelio", body: "Test notification: push alerts work on this phone.", url: "/#menu", tag: "test" }, { ttl: 300, now: c.ops.now() });
+    if (!r.sent && !r.failed && !r.removed) return json({ error: "No phone is subscribed yet. Tap Allow alerts first.", ...r }, 409);
+    return json(r);
+  });
+  // Today's figures (target day 05:30 to 05:29 IST) for the once-a-day notice on Home. Only when that switch is on.
+  add("GET", "/api/daily-progress", async (c) => {
+    const prefs = await readPrefs(c.ops, c.userId);
+    if (!prefs.daily_summary) return json({ enabled: false });
+    return json({ enabled: true, ...(await dailyProgress(c.env, c.ops, c.userId || "anon", c.ops.now())) });
+  });
+
   return r;
 }
 const ROUTES = routes();
@@ -893,7 +938,12 @@ export async function runScheduled(env, now = Math.floor(Date.now() / 1000), fet
     const token = await store.token(bot.id).catch(() => null);
     return token ? new SendOnlyTelegram({ token, previewChatId: config.previewChatId, requirePreview: config.requirePreview, fetchImpl }) : null;
   };
+  // R2 auto-post problems (a failed send, or a slot skipped because no file is left) also go out as a push.
+  config.onAutopostProblem = (claimKey, text) => notifyType(env, ops, "autopost_error",
+    { title: "Auto-post problem", body: text, url: "/#automation", tag: "autopost-error" }, { claimKey, now, ttl: 6 * 3600, fetchImpl });
   const summary = await runCycle(tg, ops, config, now, makeAlert(tg, ops, config, now, env), { liveDb: env.LIVE_DB || null, bots, tgForBot, bucket: env.MEDIA || null });
+  try { const daily = await runDailyIncomplete(env, ops, now, fetchImpl); if (daily) summary.daily_incomplete = daily; }
+  catch (e) { summary.daily_incomplete = { error: String(e?.message || e).slice(0, 120) }; }
   summary.vc_promo = await sendDailyVcPromo(tg, ops, config, now, { send: !summary.paused });
   return { mode, summary, simulated: tg.simulated.length };
 }

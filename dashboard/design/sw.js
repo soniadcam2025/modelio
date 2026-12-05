@@ -78,9 +78,10 @@ async function cacheFirst(req) {
   return res;
 }
 
-// ---------- Push (scaffolding) ----------
-// The server side does not exist yet (see dashboard/design/PWA.md). When it does, it should send small payloads
-// such as {"title":"2 posts failed","body":"Open Scheduled posts to retry","url":"/#content","tag":"failed-posts"}.
+// ---------- Push ----------
+// Sent by the Worker (cloudflare/src/push.js, Web Push with VAPID + aes128gcm). Payloads are small JSON such as
+// {"title":"Video call booked","body":"You have a Video call request pending at 10:30am (IST)","url":"/#videocalls","tag":"vc-7"}.
+// Every push shows a notification straight away (iOS revokes permission for silent pushes).
 // Never put member names, usernames, amounts per person or any secret in a push payload.
 
 self.addEventListener("push", (event) => {

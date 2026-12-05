@@ -4,7 +4,7 @@
 //  2. App lock: fingerprint / face (WebAuthn platform authenticator), a PIN, and the account password as fallback.
 //     It gates opening the already-signed-in app on THIS phone. It does not replace sign-in: the server session
 //     cookie (HttpOnly, kept until sign-out) is unchanged, and the account password is never stored here.
-//  3. Push alerts: client scaffolding only. No VAPID keys and no server endpoint exist yet (see PWA.md).
+//  3. Notifications: Web Push from the Worker (push.js). Allow alerts subscribes this phone; four switches per account.
 //
 // No secrets in this file. Text is inserted with textContent via h(), never innerHTML. No inline styles (strict CSP).
 
@@ -13,10 +13,18 @@ const PIN_ITERATIONS = 210000;
 const MAX_PIN_TRIES = 5;
 const LOCK_AFTER = [[0, "Immediately"], [60, "After 1 minute"], [300, "After 5 minutes"], [900, "After 15 minutes"]];
 
-// Push: fill these in only when the server side exists. PUSH_PUBLIC_KEY is the VAPID *public* key (base64url,
-// safe to ship). The VAPID private key stays a Worker secret and must never appear in frontend code.
-const PUSH_PUBLIC_KEY = "";
-const PUSH_SUBSCRIBE_URL = ""; // e.g. "/api/push/subscriptions" (not implemented on the server yet)
+// Push: the VAPID *public* key comes from the Worker (GET /api/notifications, also /api/push/config); it is safe to share.
+// The VAPID private key is only a Worker secret and never appears in frontend code.
+const PUSH_SUBSCRIBE_URL = "/api/push/subscriptions";
+const NOTIFY_ROWS = [
+  ["daily_summary", "Daily target vs achieved", "A notice once a day when you open Home"],
+  ["video_call", "Video call booked", "When a fan books and pays for a call"],
+  ["autopost_error", "Auto-post problems", "An automatic post failed or had no file left"],
+  ["daily_incomplete", "Daily target not complete", "2:00 AM IST, with the tokens still due"],
+];
+let notif = null; // GET /api/notifications: { configured, public_key, devices, prefs }
+let notifLoading = null;
+let subscribedHere = false; // this phone has a push subscription
 
 let ui = null; // { h, put, icon, toast, api, field, onSession } from app.js
 let started = false;
@@ -320,26 +328,83 @@ async function resetPhone() {
   location.replace("/");
 }
 
-// ---------- 3. push alerts (scaffolding) ----------
+// ---------- 3. notifications (Web Push) ----------
 
 const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && isSecureContext;
-const pushReady = () => !!(PUSH_PUBLIC_KEY && PUSH_SUBSCRIBE_URL);
+const pushReady = () => !!(notif && notif.configured && notif.public_key);
 
+async function loadNotif(force = false) {
+  if (notif && !force) return notif;
+  notifLoading ||= ui.api("/api/notifications").then((r) => { notif = r; return r; }).finally(() => { notifLoading = null; });
+  return notifLoading;
+}
+async function currentSubscription() {
+  if (!pushSupported()) return null;
+  try { const reg = await navigator.serviceWorker.ready; return await reg.pushManager.getSubscription(); } catch { return null; }
+}
+// Keeps the server in step with this phone: a subscription the server dropped (410 cleanup, new sign-in) is sent again.
+async function syncSubscription() {
+  const sub = await currentSubscription();
+  subscribedHere = !!sub;
+  if (sub && Notification.permission === "granted" && notif && notif.devices === 0 && pushReady()) {
+    try { notif = await ui.api(PUSH_SUBSCRIBE_URL, { method: "POST", body: sub.toJSON() }); } catch { /* shown as not subscribed */ }
+  }
+}
+
+// Must run straight from the tap: iOS only shows the permission prompt for a user gesture.
 async function enableAlerts() {
   const permission = await Notification.requestPermission();
-  if (permission !== "granted") { ui.toast("Alerts are blocked. Allow notifications for this site in your phone settings.", true); return paintSettings(); }
-  if (!pushReady()) { ui.toast("Notifications allowed. Push alerts start once the server part is set up."); return paintSettings(); }
+  if (permission !== "granted") { ui.toast("Alerts are blocked. Allow notifications for Modelio in your phone settings.", true); return paintSettings(); }
+  await loadNotif();
+  if (!pushReady()) { ui.toast("Push isn't set up on the server yet.", true); return paintSettings(); }
   const reg = await navigator.serviceWorker.ready;
   const sub = (await reg.pushManager.getSubscription())
-    || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u.dec(PUSH_PUBLIC_KEY) });
-  // The subscription (endpoint + keys) is not a secret, but it is tied to this session: send it with CSRF.
-  await ui.api(PUSH_SUBSCRIBE_URL, { method: "POST", body: sub.toJSON() });
-  ui.toast("Push alerts are on for this phone");
+    || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u.dec(notif.public_key) });
+  // The subscription (endpoint + keys) is not a secret, but it is tied to this account: sent with the session + CSRF.
+  notif = await ui.api(PUSH_SUBSCRIBE_URL, { method: "POST", body: sub.toJSON() });
+  subscribedHere = true;
+  ui.toast("Alerts are on for this phone");
   paintSettings();
 }
+async function setNotify(type, on) {
+  notif = await ui.api("/api/notifications", { method: "PUT", body: { [type]: on } });
+  const label = (NOTIFY_ROWS.find((r) => r[0] === type) || [])[1] || "Notification";
+  ui.toast(`${label}: ${on ? "on" : "off"}`);
+}
+// A real push sent by the server to every phone on this account (not a local notification).
 async function testAlert() {
-  const reg = await navigator.serviceWorker.ready;
-  await reg.showNotification("Modelio", { body: "Test alert from this phone. Nothing was sent by the server.", icon: "/static/design/icons/icon-192.png", badge: "/static/design/icons/badge-96.png", tag: "sk-test" });
+  const r = await ui.api("/api/push/test", { method: "POST", body: {} });
+  ui.toast(r.sent ? "Test sent. It should arrive in a few seconds." : "Couldn't deliver the test. Tap Allow again.", !r.sent);
+  if (r.removed) { await loadNotif(true); await syncSubscription(); paintSettings(); }
+}
+
+function notificationsBlock() {
+  const { h, icon } = ui;
+  const perm = pushSupported() ? Notification.permission : "unsupported";
+  const row = (tileIcon, title, sub, end) => h("div", { class: "ph-row" },
+    h("span", { class: "ph-tile" }, icon(tileIcon)),
+    h("span", { class: "tx" }, h("b", {}, title), sub ? h("span", { class: "small" }, sub) : null),
+    end ? h("span", { class: "ph-val" }, Array.isArray(end) ? end : [end]) : null);
+  const on = perm === "granted" && subscribedHere;
+  const alertSub = perm === "unsupported" ? (isIOS() && !isStandalone() ? "On iPhone, open Modelio from your Home Screen first." : "Not supported in this browser.")
+    : notif && !pushReady() ? "Push isn't set up on the server yet." : on ? "On for this phone" : perm === "denied" ? "Blocked in phone settings" : "Off for this phone";
+  const alertEnd = [h("span", { class: "ph-pill" + (on ? " good" : "") }, on ? "On" : perm === "denied" ? "Blocked" : "Off")];
+  if (perm !== "unsupported" && !on) {
+    alertEnd.push(h("button", { type: "button", class: "btn btn-sm", disabled: perm === "denied", onclick: () => enableAlerts().catch((e) => ui.toast(e.message, true)) }, "Allow"));
+  }
+  const rows = [row("bell", "Alerts", alertSub, alertEnd)];
+  const prefs = (notif && notif.prefs) || {};
+  for (const [type, title, sub] of NOTIFY_ROWS) {
+    rows.push(h("label", { class: "ios-switch ph-row notify-row" },
+      h("span", { class: "tx" }, h("b", {}, title), h("span", { class: "small" }, sub)),
+      h("input", { type: "checkbox", role: "switch", checked: !!prefs[type], disabled: !notif, "aria-label": title, onchange: async (e) => {
+        const want = e.target.checked;
+        try { await setNotify(type, want); } catch (ex) { e.target.checked = !want; ui.toast(ex.message || "Not saved", true); }
+      } })));
+  }
+  rows.push(row("bell", "Test notification", on ? "Sends a real push to your phones" : "Allow alerts first",
+    h("button", { type: "button", class: "btn btn-sm", disabled: !on, onclick: () => testAlert().catch((e) => ui.toast(e.message, true)) }, "Test")));
+  return [h("p", { class: "phone-sec" }, "Notifications"), h("section", { class: "card flush notify-card" }, h("div", { class: "ph-list" }, rows))];
 }
 
 // ---------- More → This phone ----------
@@ -405,20 +470,12 @@ async function paintSettings() {
   put(lockWrap, ...lockRows);
   rows.push(lockWrap);
 
-  // alerts (scaffolding already on this screen — kept, condensed onto the row)
-  const perm = pushSupported() ? Notification.permission : "unsupported";
-  const alertSub = perm === "unsupported" ? (isIOS() && !isStandalone() ? "On iPhone, alerts work only after Add to Home Screen." : "Not supported in this browser.")
-    : !pushReady() ? "Server part not set up yet. Nothing is sent." : perm === "granted" ? "On for this phone" : "Off";
-  const alertEnd = [h("span", { class: "ph-pill" + (perm === "granted" ? " good" : "") }, perm === "granted" ? "Allowed" : perm === "denied" ? "Blocked" : "Off")];
-  if (perm !== "unsupported" && perm !== "granted") {
-    alertEnd.push(h("button", { type: "button", class: "btn btn-sm", disabled: perm === "denied", onclick: () => enableAlerts().catch((e) => ui.toast(e.message, true)) }, "Allow"));
-  }
-  if (perm === "granted") {
-    alertEnd.push(h("button", { type: "button", class: "btn btn-sm", onclick: () => testAlert().catch((e) => ui.toast(e.message, true)) }, "Test"));
-  }
-  rows.push(row("bell", "Alerts", alertSub, alertEnd));
-
   blocks.push(h("section", { class: "card flush" }, h("div", { class: "ph-list" }, rows)));
+  if (!notif) {
+    // First paint: load the account's switches, then repaint once (never loops: notif is set or the load failed).
+    loadNotif().then(syncSubscription).then(() => notif && paintSettings()).catch(() => {});
+  }
+  blocks.push(...notificationsBlock());
   put(settingsSlot, ...blocks);
 }
 

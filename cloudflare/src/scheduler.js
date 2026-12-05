@@ -112,12 +112,22 @@ async function claim(ops, id, now) {
 const setStatus = (ops, id, status, error, now) =>
   ops.run("UPDATE content_items SET status=?, last_error=?, updated_at=? WHERE id=?", status, String(error).slice(0, 500), now, id);
 
+// R2 auto-posts (source "auto:r2:<key>") that fail to send are also pushed to admins who switched that on
+// (config.onAutopostProblem, set by runScheduled). Ordinary scheduled posts are not. Once per post.
+const isR2Auto = (item) => String(item?.source || "").startsWith("auto:r2:");
+async function autopostProblem(config, item, text) {
+  if (!isR2Auto(item) || typeof config?.onAutopostProblem !== "function") return;
+  try { await config.onAutopostProblem(`autopost-fail:${item.id}`, text); } catch { /* never breaks the cycle */ }
+}
+const targetLabel = (t) => ({ public: "public channel", group: "free group", vip: "VIP channel" }[t] || String(t || "channel"));
+
 export async function publishDue(tg, ops, config, now, alert = async () => {}, botScope = null) {
   const [sc, sa] = scope(botScope);
   const counts = { posted: 0, simulated: 0, failed: 0, uncertain: 0, retry: 0 };
   for (const stale of await ops.all("SELECT * FROM content_items WHERE status='sending' AND sending_since < ?" + sc, now - STALE_SENDING_SECONDS, ...sa)) {
     await setStatus(ops, stale.id, "uncertain", "the worker stopped while sending; check the channel", now);
     counts.uncertain++;
+    await autopostProblem(config, stale, `Automatic ${targetLabel(stale.target)} post #${stale.id} may not have been sent. Check it in Content.`);
     await alert(`Scheduled post #${stale.id} may or may not have been sent. It will NOT be sent again automatically.`);
   }
   for (const item of await ops.all("SELECT * FROM content_items WHERE status='scheduled' AND scheduled_at <= ?" + sc + " ORDER BY scheduled_at, id LIMIT ?", now, ...sa, MAX_POSTS_PER_CYCLE)) {
@@ -125,11 +135,13 @@ export async function publishDue(tg, ops, config, now, alert = async () => {}, b
     if (item.target === "group" && !targetChat(config, item.target)) {
       await setStatus(ops, item.id, "failed", "GROUP_CHAT_ID is not set; nothing was posted", now);
       counts.failed++;
+      await autopostProblem(config, item, `Automatic ${targetLabel(item.target)} post #${item.id} failed: the group isn't set up.`);
       continue;
     }
     if (botScope?.bot && !botAllows(botScope.bot, item.kind)) {
       await setStatus(ops, item.id, "failed", `@${botScope.bot.username} does not have permission for ${item.kind} posts`, now);
       counts.failed++;
+      await autopostProblem(config, item, `Automatic ${targetLabel(item.target)} post #${item.id} failed: the bot isn't allowed to post it.`);
       continue;
     }
     let text = item.text;
@@ -147,10 +159,12 @@ export async function publishDue(tg, ops, config, now, alert = async () => {}, b
         await setStatus(ops, item.id, "uncertain", `no confirmation from Telegram: ${err.message}`, now);
         counts.uncertain++;
         await alert(`Scheduled post #${item.id} may or may not have been sent. It will NOT be sent again automatically.`);
+        await autopostProblem(config, item, `Automatic ${targetLabel(item.target)} post #${item.id} may not have been sent. Check it in Content.`);
       } else {
         await setStatus(ops, item.id, "failed", `${err instanceof TelegramError ? "Telegram refused it" : "Couldn't send"}: ${err.message}`, now);
         counts.failed++;
         await alert(`Scheduled post #${item.id} (${item.kind}) was refused: ${err.message}`);
+        await autopostProblem(config, item, `Automatic ${targetLabel(item.target)} post #${item.id} failed to send. Open Content to retry.`);
       }
       continue;
     }
@@ -377,7 +391,7 @@ export async function sendQueuedItem(tg, ops, config, id, now) {
 // The free group uses the same 5 AM / 10 PM IST slots when its times box is empty, and stays OFF until switched on.
 // VIP needs its own explicit switch. testSlot: a one-off extra slot "YYYY-MM-DDTHH:MM" (UTC) set at deploy time.
 // groupChatId: required before a group slot creates a post. Unset → the group does nothing (no fallback chat).
-export async function queueR2AutoPosts(ops, now, bucket, slotTimes, alert = async () => {}, report = {}, testSlot = "", groupChatId = null) {
+export async function queueR2AutoPosts(ops, now, bucket, slotTimes, alert = async () => {}, report = {}, testSlot = "", groupChatId = null, onProblem = null) {
   if (!bucket) { report.reason = "no media bucket"; return []; }
   const queued = [];
   for (const target of AUTOPOST_TARGETS) {
@@ -399,6 +413,9 @@ export async function queueR2AutoPosts(ops, now, bucket, slotTimes, alert = asyn
       if (!next) {
         await ops.run("UPDATE auto_paid_runs SET note=? WHERE slot=?", `no file qualifies in ${folder}`, `auto-${target}:${slot}`);
         await alert(`Automatic ${target} post skipped: no new file in ${folder} and every file was posted in the last 30 days.`, "autopost");
+        if (typeof onProblem === "function") {
+          try { await onProblem(`autopost-skip:${target}:${slot}`, `Automatic ${targetLabel(target)} post skipped: no file left in ${folder}. Upload new media.`); } catch { /* never breaks the cycle */ }
+        }
         report[target] = `slot ${slot}: no eligible file in ${folder}`;
         continue;
       }
@@ -460,7 +477,7 @@ export async function runCycle(tg, ops, config, now, alert, { liveDb = null, bot
   if (on("auto_paid_media")) summary.auto_paid_queued = (await queueAutoPaidMedia(ops, now, bucket)).length;
   if (on("r2_autopost")) {
     const report = {};
-    summary.auto_posts_queued = (await queueR2AutoPosts(ops, now, bucket, config.slotTimes, alert, report, config.autopostTestSlot, config.groupChatId)).length;
+    summary.auto_posts_queued = (await queueR2AutoPosts(ops, now, bucket, config.slotTimes, alert, report, config.autopostTestSlot, config.groupChatId, config.onAutopostProblem)).length;
     summary.autopost = report;
   } else summary.autopost = { off: "Features & settings → Automatic posts from R2 is off" };
   if (paused) { summary.paused = true; return summary; }

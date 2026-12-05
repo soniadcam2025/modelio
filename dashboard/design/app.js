@@ -1111,6 +1111,21 @@ function monthlyTargetCard({ onRetry } = {}) {
   };
 }
 
+// Menu → Notifications → "Daily target vs achieved": an in-app notice once per target day (05:30 to 05:29 IST, which
+// is one UTC calendar day) when Home opens. Only shown when the switch is on and today's figures could be read.
+const DAILY_NOTICE_KEY = "sk-daily-notice";
+async function dailyNotice() {
+  const day = new Date().toISOString().slice(0, 10);
+  try { if (localStorage.getItem(DAILY_NOTICE_KEY) === day) return; } catch { return; }
+  let r;
+  try { r = await api("/api/daily-progress"); } catch { return; }
+  if (!r || !r.enabled || !Number.isInteger(r.daily_tokens) || typeof r.earned !== "number") return;
+  try { localStorage.setItem(DAILY_NOTICE_KEY, day); } catch { /* shown again next time */ }
+  toast(r.due > 0
+    ? `Today: ${num(r.earned)} / ${num(r.daily_tokens)} tokens · ${num(r.due)} due by 5:29 AM IST`
+    : `Daily target done: ${num(r.earned)} / ${num(r.daily_tokens)} tokens today`);
+}
+
 // model = { setup, stats, error } (any part may be missing). With no stats every figure is 0 / "—".
 function compactCount(n) {
   if (!Number.isFinite(n)) return null;
@@ -1401,6 +1416,7 @@ async function pageHome(main) {
   openOverlay("loading");
   // The monthly target is read separately (a failed read shows Set Target; saving then reports the real error).
   api("/api/monthly-target").then((t) => tcard.set(t)).catch(() => tcard.set({ tokens: null, scope: null }));
+  dailyNotice();
   // Setup status is read in the background, so the tabs work straight away.
   api("/api/model-setup").then((s) => {
     if (s && s.configured) { model = { setup: s, stats: null, error: null }; closeOverlay(); paintModel(); loadStats(); }
