@@ -3012,7 +3012,7 @@ async function pageLiveCam(main) {
   setGuardHook({ isDirty: dirty, save });
   const card = (title, sub, ...body) => h("section", { class: "card lc-card" }, h("p", { class: "eyebrow" }, title), sub ? h("p", { class: "lc-sub" }, sub) : null, ...body);
   put(main,
-    h("p", { class: "sub" }, "Choose what shows under Live models on Home."),
+    h("p", { class: "sub lc-lead" }, "Choose what shows under Live models on Home."),
     card("Live cards", "How many cards load first, and how many each Load more adds.", countSeg),
     card("Country", "Show models from these countries. Leave it on Any to show everyone.", picker, chips),
     card("Category", "Pick as many as you like. Models matching any of them are shown.", cats),

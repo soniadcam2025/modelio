@@ -774,7 +774,7 @@ html[data-mode="dark"] .shell-phone .bar{background:linear-gradient(180deg,#FF8D
 html[data-mode="dark"] .ph-tile.g{background:rgba(235,200,115,.16);color:var(--ph-gold)}
 html[data-mode="light"] .ph-tile{background:rgba(197,48,60,.10);color:var(--ph-pink)}
 html[data-mode="light"] .ph-tile.g{background:rgba(166,124,24,.16);color:var(--ph-gold)}
-.foot{font:400 12.5px/1.4 var(--ph-font);color:var(--ph-text2);margin:10px 4px 0}
+.foot{font:400 12.5px/1.4 var(--ph-font);color:var(--ph-text2);margin:10px 4px 0;text-align:center}
 /* iPhone-dock style bottom bar: floating inset rounded bar (not full width), 4 icon-only buttons. --ph-tabbar-bottom sits it closer to the screen edge (~half the previous 10px + safe-area gap) while still clearing the home indicator. Icons are 30px (was 26px, about +15%). The 44px active tile is left as-is: scaling it by the same ratio would overflow the 48px inner bar height (64px bar, 8px padding). */
 html{--ph-tabbar-bottom:max(6px, calc(env(safe-area-inset-bottom, 0px) - 12px))}
 .tabbar{position:fixed;z-index:35;left:18px;right:18px;bottom:var(--ph-tabbar-bottom);height:64px;border-radius:20px;padding:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;background:var(--ph-bar);backdrop-filter:blur(26px) saturate(190%) brightness(1.04);-webkit-backdrop-filter:blur(26px) saturate(190%) brightness(1.04);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1.5px 1px var(--ph-glass-hi),inset 0 -1px 2px var(--ph-inner),0 20px 36px -14px var(--ph-inner),var(--ph-drop)}
@@ -1067,16 +1067,17 @@ html[data-standalone="0"] .toasts{bottom:calc(82px + var(--ph-tabbar-bottom) + 5
 .lm-meta{display:flex;flex-wrap:wrap;gap:6px 8px;font:600 10px/1 var(--ph-font);color:rgba(255,255,255,.88)}
 .lm-meta-item{display:inline-flex;align-items:center;gap:3px}
 .lm-meta-item svg{width:11px;height:11px}
+.lm-more{display:flex;justify-content:center}
 .lm-load{width:100%;margin-top:4px;justify-content:center}
-.lm-empty,.lm-err{margin:4px 2px 0;font:600 13px/1.35 var(--ph-font);color:var(--ph-text2)}
+.lm-empty,.lm-err{margin:4px 2px 0;font:600 13px/1.35 var(--ph-font);color:var(--ph-text2);text-align:center}
 .lm-err{color:var(--ph-bad)}
 .lm-featbox{display:block}
 .lm-featbox[hidden]{display:none}
 .lm-card.lm-feat{display:block;width:100%;height:220px;aspect-ratio:auto}
 .lm-feat .lm-name{font-size:16px}
 .lm-feat .lm-meta{font-size:11px}
-.lm-off{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:0 14px;border-radius:16px;background:var(--ph-glass);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1px 1px var(--ph-glass-hi),var(--ph-drop);backdrop-filter:blur(30px) saturate(190%);-webkit-backdrop-filter:blur(30px) saturate(190%)}
-.lm-off .lm-name{color:var(--ph-text);flex:1;min-width:0}
+.lm-off{display:flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:0 14px;border-radius:16px;background:var(--ph-glass);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1px 1px var(--ph-glass-hi),var(--ph-drop);backdrop-filter:blur(30px) saturate(190%);-webkit-backdrop-filter:blur(30px) saturate(190%);text-align:center}
+.lm-off .lm-name{color:var(--ph-text);min-width:0}
 .lm-off-tag{flex:none;height:22px;padding:0 10px;border-radius:11px;background:var(--ph-field);box-shadow:inset 0 0 0 1px var(--ph-edge);color:var(--ph-text2);font:700 11px/22px var(--ph-font)}
 .lm-skel{pointer-events:none}
 .lm-card.lm-skel .lm-img{animation:shimmer 1.3s linear infinite;background:linear-gradient(90deg,rgba(255,248,240,.04) 0,rgba(255,248,240,.11) 40%,rgba(255,248,240,.04) 80%);background-size:800px 100%}
@@ -1086,7 +1087,8 @@ html[data-standalone="0"] .toasts{bottom:calc(82px + var(--ph-tabbar-bottom) + 5
 /* Live Cam Setup page and the unsaved-changes dialog. Outside the phone block: both also appear on the desktop shell,
    so every token has a plain fallback. */
 .lc-card{display:flex;flex-direction:column;gap:8px}
-.lc-sub{margin:0;font:500 12.5px/1.35 var(--ph-font, inherit);color:var(--ph-text2, rgba(255,255,255,.68))}
+.lc-sub{margin:0;font:500 12.5px/1.35 var(--ph-font, inherit);color:var(--ph-text2, rgba(255,255,255,.68));text-align:center}
+.lc-lead{text-align:center}
 .lc-chips{display:flex;flex-wrap:wrap;gap:6px}
 .lc-chip{min-height:36px;padding:0 12px;border:0;border-radius:999px;background:var(--ph-field, rgba(0,0,0,.28));box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.13));color:var(--ph-text, inherit);font:600 13px/1 var(--ph-font, inherit);cursor:pointer}
 .lc-chip[aria-pressed="true"],.lc-chip.on{background:var(--ph-grad, rgba(255,107,158,.35));color:var(--ph-accent-ink, inherit);box-shadow:inset 0 1px 1px var(--ph-glass-hi, rgba(255,255,255,.3))}
