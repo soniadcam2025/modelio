@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { hashPassword } from "../src/auth.js";
-import worker from "../src/index.js";
+import worker, { SECURITY_HEADERS } from "../src/index.js";
 import {
   CACHE_MS, CATEGORIES, COUNTRY_CODES, PAGE_SIZE, STRIPCASH_USER_ID, TARGET_DOMAIN, UPSTREAM_LIMIT,
-  applyFilters, encodeModelsListName, extractModels, featuredModel, featuredUrl, listLiveModels, mapLiveModel, modelRoomUrl, modelUsername, modelsListUrl,
+  applyFilters, encodeModelsListName, extractModels, featuredModel, featuredUrl, listLiveModels, lookupModel, playerUrl, PLAYER_ORIGIN, mapLiveModel, modelRoomUrl, modelUsername, modelsListUrl,
   normalizeSetup, parsePageQuery, resetLiveModelsCache, setupKey, USERNAME_RE,
 } from "../src/livemodels.js";
 import { makeD1 } from "./d1shim.mjs";
@@ -92,6 +92,7 @@ test("mapLiveModel keeps documented extras, drops offline/private, and never inv
     username: "OnlyName",
     imageUrl: "https://static-cdn.strpst.com/s.jpg",
     roomUrl: modelRoomUrl("OnlyName"),
+    playerUrl: playerUrl("OnlyName"),
     country: null, viewers: null, favorites: null, isNew: null, age: null, status: null, tags: [],
   });
 
@@ -488,4 +489,78 @@ test("guard logic: generic forms count once edited and clear on submit; a page h
   assert.equal(mod.guardDirty(g), true, "the page's own isDirty is used when it registers one");
   mod.setGuardHook({ isDirty: () => { throw new Error("x"); } });
   assert.equal(mod.guardDirty(g), false);
+});
+
+// ---------- full-screen live viewer ----------
+
+test("the player URL is Stripcash's Player widget: strict, muted, our own sound button, one username, no secrets", () => {
+  const u = new URL(playerUrl("sexy-riyaa43"));
+  assert.equal(u.origin, PLAYER_ORIGIN);
+  assert.equal(u.pathname, "/widgets/Player");
+  assert.equal(u.searchParams.get("modelName"), "sexy-riyaa43");
+  assert.equal(u.searchParams.get("strict"), "1", "never a substitute model");
+  assert.equal(u.searchParams.get("muted"), "1", "starts muted for iOS autoplay");
+  assert.equal(u.searchParams.get("volumeControl"), "0");
+  assert.equal(u.searchParams.get("userId"), STRIPCASH_USER_ID);
+  assert.equal(u.searchParams.get("playerId"), "modelio-viewer");
+  assert.throws(() => playerUrl("bad name&x=1"), /Invalid username/);
+  assert.throws(() => playerUrl("a"), /Invalid username/);
+});
+
+test("lookupModel: a public model gets player URL and extras; offline and private get text only", async () => {
+  const pub = { username: "Mia_Rose", status: "public", snapshotUrl: "https://static-cdn.strpst.com/m.jpg", viewersCount: 321, favoritedCount: 4567, modelsCountry: "ro" };
+  resetLiveModelsCache();
+  let f = await lookupModel("mia_rose", { fetchImpl: jsonRes({ models: [pub] }), log: { info() {} } });
+  assert.equal(f.state, "online");
+  assert.equal(f.model.viewers, 321);
+  assert.equal(f.model.favorites, 4567);
+  assert.equal(f.model.country, "ro");
+  assert.match(f.model.playerUrl, /widgets\/Player\?modelName=Mia_Rose&strict=1/);
+  assert.equal("tags" in f.model, false);
+  resetLiveModelsCache();
+  f = await lookupModel("Mia_Rose", { fetchImpl: jsonRes({ models: [{ ...pub, status: "off" }] }), log: { info() {} } });
+  assert.equal(f.state, "offline");
+  assert.equal(f.model, undefined, "no images or model data for an offline model");
+  resetLiveModelsCache();
+  f = await lookupModel("Mia_Rose", { fetchImpl: jsonRes({ models: [{ ...pub, status: "private" }] }), log: { info() {} } });
+  assert.equal(f.state, "private");
+  assert.equal(f.model, undefined);
+  resetLiveModelsCache();
+  f = await lookupModel("Mia_Rose", { fetchImpl: jsonRes({ models: [{ username: "Somebody_Else", status: "public" }] }), log: { info() {} } });
+  assert.equal(f.state, "not_found");
+  await assert.rejects(() => lookupModel("bad name"), /Invalid username/);
+});
+
+test("GET /api/live-models/model needs a session, validates the username and never leaks images for offline models", async () => {
+  resetLiveModelsCache();
+  const e = env();
+  const s = await login(e);
+  const realFetch = globalThis.fetch;
+  try {
+    const anon = await worker.fetch(req("/api/live-models/model?username=Mia_Rose"), e);
+    assert.equal(anon.status, 401);
+    const bad = await call(e, s, "/api/live-models/model?username=" + encodeURIComponent("x y"));
+    assert.equal(bad.status, 400);
+    const none = await call(e, s, "/api/live-models/model");
+    assert.equal(none.status, 400);
+    globalThis.fetch = jsonRes({ models: [{ username: "Mia_Rose", status: "public", snapshotUrl: "https://static-cdn.strpst.com/m.jpg", viewersCount: 9 }] });
+    const ok = await call(e, s, "/api/live-models/model?username=Mia_Rose");
+    assert.equal(ok.status, 200);
+    const body = await ok.json();
+    assert.equal(body.state, "online");
+    assert.equal(body.model.viewers, 9);
+    assert.match(body.model.playerUrl, /^https:\/\/creative\.whitetrafsa\.com\/widgets\/Player\?/);
+    resetLiveModelsCache();
+    globalThis.fetch = jsonRes({ models: [{ username: "Mia_Rose", status: "off", snapshotUrl: "https://static-cdn.strpst.com/m.jpg" }] });
+    const off = await (await call(e, s, "/api/live-models/model?username=Mia_Rose")).json();
+    assert.equal(off.state, "offline");
+    assert.equal(JSON.stringify(off).includes("static-cdn"), false, "no image URL once offline");
+  } finally { globalThis.fetch = realFetch; resetLiveModelsCache(); }
+});
+
+test("the app frames only Stripcash's Player (one origin) and no other new origin", () => {
+  const csp = SECURITY_HEADERS["Content-Security-Policy"];
+  assert.match(csp, /frame-src https:\/\/creative\.whitetrafsa\.com;/);
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /script-src 'self';/);
 });

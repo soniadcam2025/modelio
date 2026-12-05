@@ -17,7 +17,7 @@ import { LoginIdError, clearLoginId, lookupLoginUid, readLoginIds, setLoginId } 
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import { fetchMonthlyEarnings, fetchStudioModel, parseSetup, PRESET_STUDIOS, StripchatError, studioKeyConfigured } from "./stripchat.js";
 import { applyTarget, assertDailyReady, istMonthUtcRange, parseTargetBody, targetOut, TargetError } from "./target.js";
-import { featuredModel, listLiveModels, LiveModelsError, readSetup as readLiveCam, saveSetup as saveLiveCam, setupOut as liveCamOut } from "./livemodels.js";
+import { featuredModel, lookupModel, listLiveModels, LiveModelsError, readSetup as readLiveCam, saveSetup as saveLiveCam, setupOut as liveCamOut } from "./livemodels.js";
 import { deleteSubscription, listSubscriptions, NOTIFY_LABELS, NOTIFY_TYPES, notifyType, parseSubscription, PushError, pushConfigured, pushToUser, readPrefs, saveSubscription, savePrefs, vapidConfig } from "./push.js";
 import { dailyProgress, getDailyEarnings, runDailyIncomplete } from "./daily.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
@@ -131,7 +131,7 @@ async function cycleAuthorized(request, env, now) {
 }
 export const SECURITY_HEADERS = {
   "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data: https:; media-src 'self' blob:; style-src 'self'; " +
-    "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "script-src 'self'; connect-src 'self'; frame-src https://creative.whitetrafsa.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
@@ -792,6 +792,11 @@ function routes() {
   });
   add("GET", "/api/live-models/featured", async (c) => {
     try { return json(await featuredModel({ setup: await readLiveCam(c.ops, c.userId) })); } catch (e) { return liveFail(e); }
+  });
+  // One model for the full-screen viewer: fresh state and extras (viewers, favourites, country, age) and, only while the
+  // stream is public, the snapshot URL. Offline or private models come back as text only (no images).
+  add("GET", "/api/live-models/model", async (c) => {
+    try { return json(await lookupModel(c.url.searchParams.get("username") || "")); } catch (e) { return liveFail(e); }
   });
   // Live Cam Setup, saved per signed-in admin in the existing settings table (key livecam:<userId>); no schema change.
   add("GET", "/api/live-cam-setup", async (c) => json(liveCamOut(await readLiveCam(c.ops, c.userId))));

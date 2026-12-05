@@ -1,6 +1,8 @@
 // Shakhira admin on tg.lovcamx.online. Same API calls as dashboard/static/app.js.
 // Text is inserted with textContent (never innerHTML). A narrow viewport uses the phone shell.
 
+import { createLiveViewer } from "./liveviewer.js";
+
 const state = { csrf: null, user: null, badges: {}, caps: null, menu: false, vcOnline: false, workerOk: false, workerKnown: false, page: "overview", clockTimer: null };
 const targetName = (t, short = false) => t === "vip" ? (short ? "VIP" : "VIP channel") : t === "group" ? (short ? "Group" : "Free group") : t === "public" ? (short ? "Public" : "Public channel") : String(t || "").replace("chat:", "");
 const can = (cap) => (state.caps || []).includes(cap);
@@ -12,7 +14,7 @@ const IST_OFFSET_MS = 330 * 60 * 1000;
 function styleControl(tag, attrs) {
   if (tag !== "button") return attrs;
   const cls = String(attrs.class || "");
-  if (cls.includes("nav-") || cls.includes("circle") || cls.includes("chip-btn") || cls.includes("seg-btn") || cls.includes("type-chip") || cls.includes("folder-chip") || /(^|\s)(btn|link|switch|scrim|menu-btn|caret|sw)(\s|$)/.test(cls)) return attrs;
+  if (cls.includes("nav-") || cls.includes("circle") || cls.includes("vw-") || cls.includes("chip-btn") || cls.includes("seg-btn") || cls.includes("type-chip") || cls.includes("folder-chip") || /(^|\s)(btn|link|switch|scrim|menu-btn|caret|sw)(\s|$)/.test(cls)) return attrs;
   const extra = cls.split(/\s+/).filter((c) => c && c !== "primary" && c !== "danger" && c !== "small").join(" ");
   const kind = /(^|\s)primary(\s|$)/.test(cls) ? "btn btn-gold" : /(^|\s)danger(\s|$)/.test(cls) ? "btn btn-danger" : "btn";
   return { ...attrs, class: (kind + (extra ? " " + extra : "")).trim() };
@@ -435,6 +437,17 @@ const ICONS = {
   download: "M12 4v12M8 12l4 4 4-4M4 20h16",
   // Lucide chevron-left (back button) and radio (Live Cam Setup), ISC License, inlined, no CDN.
   chevl: "m15 18-6-6 6-6",
+  // Lucide volume-x and volume-2 (live viewer sound button), ISC License, inlined, no CDN.
+  volx: [
+    ["path", { d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" }],
+    ["line", { x1: "22", x2: "16", y1: "9", y2: "15" }],
+    ["line", { x1: "16", x2: "22", y1: "9", y2: "15" }],
+  ],
+  vol2: [
+    ["path", { d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" }],
+    ["path", { d: "M16 9a5 5 0 0 1 0 6" }],
+    ["path", { d: "M19.364 18.364a9 9 0 0 0 0-12.728" }],
+  ],
   livecam: [
     ["path", { d: "M4.9 19.1C1 15.2 1 8.8 4.9 4.9" }],
     ["path", { d: "M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5" }],
@@ -829,7 +842,7 @@ function renderShell(active) {
     put(document.getElementById("app"), h("div", { class: "shell-phone sk" },
       ambients(),
       h("div", { class: "phone-scroll" },
-        h("header", { class: "phone-top" },
+        h("header", { class: "phone-top" + (active === "overview" ? " home-top" : "") },
           active === "overview" ? homeHeader() : h("div", { class: "titlebar" },
             h("div", { class: "title-lead" }, backButton(), h("h1", { class: "large" }, title)),
             h("div", { class: "title-actions" }))),
@@ -1007,12 +1020,15 @@ const DASH = "—";
 const numOrDash = (v) => (v === null || v === undefined ? DASH : num(v));
 
 function homeHeader() {
-  return h("div", { class: "home-head" },
-    h("h1", { class: "ph-sr" }, "Overview"),
-    h("a", { class: "home-brand", href: "#overview", "aria-label": "Modelio, Overview" },
-      logoTile("home"),
-      h("span", { class: "home-name" }, h("b", { class: "shimmer" }, "MODELIO"))),
-    h("a", { class: "chip-btn menu-pill", href: "#menu" }, icon("menu"), "Menu"));
+  return h("div", { class: "home-hd" },
+    h("div", { class: "home-head" },
+      h("h1", { class: "ph-sr" }, "Overview"),
+      h("a", { class: "home-brand", href: "#overview", "aria-label": "Modelio, Overview" },
+        logoTile("home"),
+        h("span", { class: "home-name" }, h("b", { class: "shimmer" }, "MODELIO"))),
+      h("a", { class: "chip-btn menu-pill", href: "#menu" }, icon("menu"), "Menu")),
+    // The date and IST time sit in the header too, so they stay in view with the logo and Menu while the page scrolls.
+    h("p", { class: "home-date", "data-clock": "date" }));
 }
 
 function glanceTile(name, label, value) {
@@ -1150,7 +1166,7 @@ function countryMark(code) {
   return c || null;
 }
 
-function liveModelCard(m, extra = "") {
+function liveModelCard(m, extra = "", onOpen = null) {
   const meta = [];
   const place = countryMark(m.country);
   if (place) meta.push(h("span", { class: "lm-meta-item" }, place));
@@ -1161,7 +1177,13 @@ function liveModelCard(m, extra = "") {
     ? h("img", { class: "lm-img", src: m.imageUrl, alt: "", loading: "lazy", referrerpolicy: "no-referrer",
       onerror: (e) => { e.target.hidden = true; } })
     : h("div", { class: "lm-img lm-img-empty", "aria-hidden": "true" });
-  return h("a", { class: "lm-card" + (extra ? " " + extra : ""), href: m.roomUrl, target: "_blank", rel: "noopener noreferrer", "aria-label": `${m.username}, live` },
+  // A plain tap opens the full-screen viewer; the link still works for "open in new tab" and when there is no viewer.
+  const open = onOpen ? (e) => {
+    if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    onOpen(m, e.currentTarget);
+  } : null;
+  return h("a", { class: "lm-card" + (extra ? " " + extra : ""), href: m.roomUrl, target: "_blank", rel: "noopener noreferrer", "aria-label": onOpen ? `Watch ${m.username} live` : `${m.username}, live`, onclick: open },
     img,
     h("span", { class: "lm-live" }, h("i", { class: "lm-dot", "aria-hidden": "true" }), "LIVE"),
     m.isNew ? h("span", { class: "lm-new" }, "NEW") : null,
@@ -1172,8 +1194,8 @@ function liveModelCard(m, extra = "") {
 
 // "Show my Card": one model above the grid. Online (public) = full-width 220px card with image and extras; anything else
 // is a compact text row (Stripcash rules: no images for offline models).
-function featuredCard(f) {
-  if (f.state === "online" && f.model) return liveModelCard(f.model, "lm-feat");
+function featuredCard(f, onOpen) {
+  if (f.state === "online" && f.model) return liveModelCard(f.model, "lm-feat", onOpen);
   const label = f.state === "private" ? "In a private show" : f.state === "not_found" ? "Not found" : "Offline";
   return h("div", { class: "lm-off", role: "group", "aria-label": `${f.username}, ${label}` },
     h("span", { class: "lm-name" }, f.username),
@@ -1183,7 +1205,7 @@ function featuredCard(f) {
 // Live models below At a glance: the admin's Live Cam Setup decides the count, countries and categories on the Worker
 // (/api/live-models), and "Show my Card" adds one model above the grid (/api/live-models/featured).
 // Persistent element, so a stats refresh does not refetch.
-function liveModelsSection() {
+function liveModelsSection({ onOpen } = {}) {
   const featBox = h("div", { class: "lm-featbox", hidden: true });
   const grid = h("div", { class: "lm-grid" });
   const moreWrap = h("div", { class: "lm-more" });
@@ -1212,14 +1234,20 @@ function liveModelsSection() {
     try {
       const f = await api("/api/live-models/featured");
       if (!f || !f.enabled) { featBox.hidden = true; put(featBox); return; }
-      put(featBox, featuredCard(f));
+      put(featBox, featuredCard(f, onOpen));
     } catch (e) {
       put(featBox, h("p", { class: "lm-err" }, "Couldn't load your card. ", h("button", { type: "button", class: "model-change", onclick: loadFeatured }, "Retry")));
     }
   }
 
-  async function load({ reset = false } = {}) {
-    if (busy) return;
+  // One request at a time; the viewer's Next waits for a Load more that is already running instead of starting another.
+  let inflight = Promise.resolve(true);
+  function load(opts = {}) {
+    if (busy) return inflight;
+    inflight = runLoad(opts);
+    return inflight;
+  }
+  async function runLoad({ reset = false } = {}) {
     busy = true;
     errBox.hidden = true;
     put(errBox);
@@ -1237,11 +1265,13 @@ function liveModelsSection() {
       hasMore = !!data.hasMore;
       grid.removeAttribute("aria-busy");
       if (!items.length) put(grid, h("p", { class: "lm-empty" }, "No live models right now."));
-      else put(grid, items.map((m) => liveModelCard(m)));
+      else put(grid, items.map((m) => liveModelCard(m, "", onOpen)));
+      return true;
     } catch (e) {
       grid.removeAttribute("aria-busy");
       if (!items.length) put(grid);
       showError(e.message || "Couldn't load live models.");
+      return false;
     } finally {
       busy = false;
       paintMore();
@@ -1254,7 +1284,12 @@ function liveModelsSection() {
     if (cfg && cfg.show_card) loadFeatured();
     load({ reset: true });
   });
-  return { el: section };
+  // For the full-screen viewer: the models loaded so far, and one more page when its Next runs off the end.
+  async function loadMore() {
+    if (busy) await inflight;
+    else if (hasMore && !(await load())) throw new Error("Couldn't load more live models.");
+  }
+  return { el: section, items: () => items.slice(), hasMore: () => hasMore, loadMore };
 }
 
 function modelHome(model = {}, { onRetry, targetEl, liveEl } = {}) {
@@ -1330,10 +1365,23 @@ function modelSetupOverlay({ current, onDone, onCancel }) {
   return { el: overlay, intro, form, loading: () => put(overlay, h("div", { class: "setup-card" }, h("p", { class: "setup-sub" }, "Loading…"))) };
 }
 
+// "Good evening, <name>." Used on Home and again under the top bar of the full-screen live viewer.
+function fillGreeting(el, name) {
+  put(el, `${greetingWord()}${name ? ", " : "."}`, name ? h("em", {}, `${name}.`) : null);
+}
+let liveViewer = null;
+function openLiveViewer(args) {
+  liveViewer ||= createLiveViewer({ h, put, icon, api, toast, compactCount, countryCode: countryMark, homeHeader, paintClock,
+    fillGreeting: (el) => fillGreeting(el, state.modelName) });
+  liveViewer.open(args);
+}
+
 async function pageHome(main) {
   if (!isPhone()) return pageOverview(main);
   const tcard = monthlyTargetCard({ onRetry: () => loadStats() });
-  const live = liveModelsSection();
+  const live = liveModelsSection({
+    onOpen: (m, el) => openLiveViewer({ model: m, section: live, origin: el, host: main.closest(".shell-phone") || document.getElementById("app") }),
+  });
   const content = h("div", { class: "model-content" }, modelHome({}, { targetEl: tcard.el, liveEl: live.el }));
   let overlay = null;
   const boxes = {
@@ -1343,7 +1391,8 @@ async function pageHome(main) {
   const greet = h("h2", { class: "home-greet" });
   const paintGreet = () => {
     const name = model.setup?.model_username;
-    put(greet, `${greetingWord()}${name ? ", " : "."}`, name ? h("em", {}, `${name}.`) : null);
+    state.modelName = name || "";
+    fillGreeting(greet, name);
   };
   let telegramLoaded = false;
   let model = { setup: null, stats: null, error: null };
@@ -1411,7 +1460,6 @@ async function pageHome(main) {
     }
   }
   put(main,
-    h("p", { class: "home-date", "data-clock": "date" }),
     greet,
     seg, boxes.model, boxes.telegram);
   paintGreet();

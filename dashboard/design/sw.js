@@ -14,6 +14,7 @@ const PRECACHE = [
   SHELL,
   "/static/design/styles.css",
   "/static/design/app.js",
+  "/static/design/liveviewer.js",
   "/static/design/pwa.js",
   "/static/design/splash.css",
   "/static/design/splash.js",
