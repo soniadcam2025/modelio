@@ -22,7 +22,7 @@ test("design UI uses the Modelio app name, not Shakhira Admin", () => {
   assert.equal(appJs.includes("Shakhira Admin"), false);
   assert.equal(pwaJs.includes("Shakhira Admin is locked"), false);
   assert.match(pwaJs, /onclick: promptInstall }, "Install"/);
-  assert.match(pwaJs, /showNotification\("Modelio"/);
+  assert.match(pwaJs, /"\/api\/push\/test"/); // the Test button asks the Worker for a real push titled Modelio
   assert.match(swSrc, /data\.title \|\| "Modelio"/);
 });
 
@@ -145,7 +145,9 @@ test("no secrets or stored passwords in the phone code", () => {
     assert.equal(/\b\d{8,10}:[A-Za-z0-9_-]{35}\b/.test(src), false, "no Telegram bot token");
     assert.equal(/sb_secret_|service_role/i.test(src), false, "no Supabase secret");
   }
-  assert.match(pwaJs, /const PUSH_PUBLIC_KEY = "";/);
+  // The VAPID public key is fetched from the Worker; it is never hard-coded in the phone code.
+  assert.equal(/PUSH_PUBLIC_KEY\s*=\s*"[A-Za-z0-9_-]{20,}"/.test(pwaJs), false);
+  assert.match(pwaJs, /"\/api\/notifications"/);
   // The account password is only ever posted to the existing /api/login; nothing named password is stored.
   assert.equal(/localStorage\.setItem\([^)]*password/i.test(pwaJs), false);
   assert.equal(/sessionStorage/i.test(pwaJs), false);

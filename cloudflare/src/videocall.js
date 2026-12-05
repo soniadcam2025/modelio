@@ -4,6 +4,7 @@
 // A fan never receives Boss's phone number, Telegram username, or profile. The call button is a
 // worker-gated join link for that booking, not a Telegram user link and not a raw Jitsi URL.
 
+import { notifyType } from "./push.js";
 import { constantTimeEqual } from "./auth.js";
 import { emailAlert } from "./mail.js";
 import { OpsError } from "./ops.js";
@@ -438,6 +439,11 @@ async function showMenu(tg, chatId, cfg) {
   await tg.call("sendMessage", { chat_id: chatId, text: startText(cfg), reply_markup: menuMarkup(cfg) });
 }
 
+// The admin's phone push for a new paid booking. Only the slot time (IST); never the fan's name or username.
+export function vcPushMessage(row) {
+  return { title: "Video call booked", body: `You have a Video call request pending at ${formatSlotIst(row.slot_start)} (IST)`, url: "/#videocalls", tag: `vc-${row.id}` };
+}
+
 export function fanBookingText(slotLabel) {
   return `Hey 👋🏻\nYour private call is booked 📞\n\nPlease start the call from 🕗 ${slotLabel} IST.\n\nYou have 30 minutes of grace from that start time. After those 30 minutes, the call is invalidated.`;
 }
@@ -536,7 +542,7 @@ async function claimSlot(ops, chargeId, minutes, now) {
   throw new Error("No open video-call slot");
 }
 
-async function onPaid(tg, ops, config, cfg, msg, now, makeRoom, joinOrigin, notify = async () => {}) {
+async function onPaid(tg, ops, config, cfg, msg, now, makeRoom, joinOrigin, notify = async () => {}, push = async () => {}) {
   const pay = msg.successful_payment;
   const from = msg.from || {};
   const chatId = msg.chat.id;
@@ -596,6 +602,9 @@ async function onPaid(tg, ops, config, cfg, msg, now, makeRoom, joinOrigin, noti
     await notify({ key: `vc_booking:${row.id}`, subject: "New video call booked", lines: adminText(row).split("\n").slice(1).concat(["Open the dashboard (Video calls) to join or manage it."]) });
     await ops.run("UPDATE vc_bookings SET admin_notified = 1 WHERE id = ?", row.id);
   }
+  // Phone push for a real paid booking only (never "needs review"), once per booking (claimed in reminders_sent).
+  // No fan name or username in the payload: just the slot time.
+  try { await push(row); } catch { /* a push problem never affects the booking */ }
   return { status: "paid", id: row.id, slot_start: Number(row.slot_start), lock_end: Number(row.lock_end) };
 }
 
@@ -641,7 +650,7 @@ export async function handleVcUpdate(update, ctx) {
   const msg = update.message;
   if (!msg || msg.chat?.type !== "private") return { kind: "ignored" };
   if (!chatAllowed(config, msg.from?.id)) return { kind: "ignored" };
-  if (msg.successful_payment) return onPaid(tg, ops, config, cfg, msg, now, makeRoom, ctx.joinOrigin, ctx.notify);
+  if (msg.successful_payment) return onPaid(tg, ops, config, cfg, msg, now, makeRoom, ctx.joinOrigin, ctx.notify, ctx.push);
 
   if (!cfg.online) {
     await tg.call("sendMessage", { chat_id: msg.chat.id, text: OFFLINE_TEXT });
@@ -1014,7 +1023,8 @@ export async function handleVcWebhook({ request, env, ops, config, now, fetchImp
   try {
     // New bookings are also emailed to the admin (Resend; skipped without RESEND_API_KEY, never blocks the booking).
     const notify = (alert) => emailAlert(env, ops, now, alert, fetchImpl);
-    await handleVcUpdate(update, { ops, tg, config, now, joinOrigin: new URL(request.url).origin, notify });
+    const push = (row) => notifyType(env, ops, "video_call", vcPushMessage(row), { claimKey: `vc:${row.id}`, now, ttl: 6 * 3600, urgency: "high", fetchImpl });
+    await handleVcUpdate(update, { ops, tg, config, now, joinOrigin: new URL(request.url).origin, notify, push });
     return json({ ok: true });
   } catch (e) {
     console.error("vc webhook", e instanceof Error ? e.message : "error");
