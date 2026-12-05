@@ -16,7 +16,9 @@ test("splash photo path is exported and the service worker precaches splash file
   const sw = read("sw.js");
   const pre = sw.slice(sw.indexOf("PRECACHE"), sw.indexOf("NEVER"));
   for (const f of ["splash.css", "splash.js", "icons/splash-model.png"]) assert.ok(pre.includes("/static/design/" + f), f);
-  assert.equal(/\/api|\/vc/.test(pre), false);
+  // /api/ and /vc/ (join/host pages) must stay out of the precache. A design file whose name
+  // merely contains "vc" (for example vcbookings.js) is still a static asset and is allowed.
+  assert.equal(/\/api\/|\/vc\//.test(pre), false);
 });
 
 test("app.js loads the splash only on phones", () => {

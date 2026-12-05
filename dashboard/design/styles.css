@@ -1197,3 +1197,41 @@ body.vw-open{overscroll-behavior:none}
 .vw-vol-fill{position:absolute;left:50%;bottom:6px;width:8px;margin-left:-4px;border-radius:99px;background:rgb(255,69,58);box-shadow:0 0 10px rgba(255,69,58,.45);min-height:0;max-height:calc(100% - 12px)}
 .vw-vol-thumb{position:absolute;left:50%;width:22px;height:22px;margin-left:-11px;margin-bottom:-11px;border-radius:50%;background:rgb(255,255,255);box-shadow:0 1px 4px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.4);pointer-events:none}
 @media (prefers-reduced-motion:reduce){.vw-pulse{animation:none}.vw-loading-t{animation:none;background:none;color:rgba(255,255,255,.82);-webkit-text-fill-color:rgba(255,255,255,.82)}.vw-mute:active,.vw-next:active{transform:none}}
+
+
+/* ---------- Video calls: info icons and bookings table ---------- */
+/* The ⓘ control is a 44px hit area with a small glyph. The long helper text sits in a
+   glass panel that opens under the heading (or field) and closes on a second tap or a
+   tap outside. Past bookings use a horizontally scrollable glass table; a current
+   booking stays a card above it. */
+.info-head{display:flex;align-items:center;gap:2px;min-width:0}
+.info-head h2,.info-head .eyebrow,.info-head .lbl,.info-head .info-title{margin:0;flex:1 1 auto;min-width:0}
+.info-btn{flex:none;width:44px;height:44px;margin:0;padding:0;border:0;border-radius:50%;background:transparent;box-shadow:none;color:var(--ph-text2, var(--tx3));display:grid;place-items:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.info-btn svg{width:18px;height:18px;opacity:.72}
+.info-btn.on,.info-btn[aria-expanded="true"]{color:var(--ph-accent, var(--gold));background:rgba(255,255,255,.07)}
+.info-btn:focus-visible{outline:2px solid var(--ph-accent, var(--gold));outline-offset:2px}
+.info-panel{display:none;margin:4px 0 10px;padding:12px 14px;border-radius:16px;background:var(--ph-glass, rgba(255,255,255,.08));box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.15)),inset 1px 1px 0 rgba(255,255,255,.28);backdrop-filter:blur(12px) saturate(1.6);-webkit-backdrop-filter:blur(12px) saturate(1.6)}
+.info-panel:not([hidden]){display:block;animation:info-open .22s ease}
+.info-panel p{margin:0 0 8px;font:500 12.5px/1.45 var(--ph-font, inherit);color:var(--ph-text2, var(--tx3))}
+.info-panel p:last-child{margin:0}
+@keyframes info-open{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.info-panel:not([hidden]){animation:none}}
+.field-info{margin:0}
+.vc-hook{flex-wrap:wrap;gap:6px;margin-top:8px}
+.vc-hook>button:not(.info-btn){flex:1 1 180px;min-height:44px}
+.vc-now{display:flex;flex-direction:column;gap:6px;padding:12px 14px;margin:0 0 12px;border-radius:16px;background:var(--ph-glass, rgba(255,255,255,.07));box-shadow:inset 0 0 0 1px rgba(230,200,143,.42),inset 0 1px 1px var(--ph-glass-hi, rgba(255,255,255,.25)),0 10px 28px -16px rgba(0,0,0,.45)}
+.vc-now.is-live{box-shadow:inset 0 0 0 1px rgba(80,200,140,.55),inset 0 1px 1px var(--ph-glass-hi, rgba(255,255,255,.25)),0 0 28px -12px rgba(80,200,140,.45)}
+.vc-now-top{display:flex;justify-content:flex-end}
+.vc-now-tag{display:inline-flex;align-items:center;height:22px;padding:0 10px;border-radius:11px;font:700 11px/1 var(--ph-font, inherit);letter-spacing:.02em;background:rgba(230,200,143,.18);color:var(--ph-accent, var(--gold));box-shadow:inset 0 0 0 1px rgba(230,200,143,.35)}
+.vc-now.is-live .vc-now-tag{background:rgba(80,200,140,.2);color:var(--ph-good);box-shadow:inset 0 0 0 1px rgba(80,200,140,.4)}
+.bk-wrap{overflow:auto;-webkit-overflow-scrolling:touch;max-height:min(60vh, 420px);margin-top:4px;border-radius:16px;background:var(--ph-glass, rgba(255,255,255,.06));box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.14)),inset 0 1px 1px var(--ph-glass-hi, rgba(255,255,255,.18));backdrop-filter:blur(16px) saturate(1.5);-webkit-backdrop-filter:blur(16px) saturate(1.5)}
+.bk-tbl{width:100%;min-width:640px;border-collapse:separate;border-spacing:0;font:500 12.5px/1.3 var(--ph-font, inherit)}
+.bk-tbl th,.bk-tbl td{padding:8px 10px;text-align:left;vertical-align:middle;white-space:nowrap;border-bottom:1px solid var(--ph-sep, rgba(255,255,255,.08))}
+.bk-tbl th{position:sticky;top:0;z-index:1;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;font-weight:800;color:var(--ph-text2, var(--tx3));background:color-mix(in srgb, var(--ph-bar, rgb(34, 28, 32)) 92%, transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.bk-tbl tbody tr:nth-child(even) td{background:rgba(255,255,255,.035)}
+.bk-tbl tbody tr:nth-child(odd) td{background:transparent}
+.bk-tbl td.clip{max-width:140px;overflow:hidden;text-overflow:ellipsis}
+.bk-tbl td.num,.bk-tbl th.num{text-align:right;font-variant-numeric:tabular-nums}
+.bk-tbl tr:last-child td{border-bottom:0}
+.bk-actions,.bk-actions .acts,.vc-now .acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bk-act,.bk-actions .btn,.vc-now .acts .btn,.vc-now .acts a{min-height:44px;min-width:44px;padding:0 12px;justify-content:center;border-radius:14px}
