@@ -64,8 +64,9 @@ lifetime tokens). Code: `istMonthUtcRange` in `cloudflare/src/target.js`, `fetch
   `prefers-reduced-motion` is set). The **Menu** pill is unchanged.
 - **Model / Telegram** tabs centre their icon and label.
 - The bottom bar is a floating inset rounded bar (20px corners, not full width) with four icon-only buttons, in order:
-  Overview (grid / home), Create, Video calls, Media. The active button sits in a rounded-square gold tile. Icons come
-  from the `ICONS` map in `app.js` (swap those paths for Lucide later). Everything else, including Appearance, stays
+  Overview (home), Create, Video calls, Media. The active button sits in a rounded-square gold tile. Dock icons are
+  official Lucide outlines inlined in the `ICONS` map in `app.js` (ISC; no CDN): `house-heart`, `lens`, `video`,
+  `cloud-upload`, rendered at 30px (was 26px). Everything else, including Appearance, stays
   reachable from the header **Menu** pill. `pwa.js` sets `<html data-standalone="1|0">`. Installed (`1`): the bar sits
   close to the bottom edge at `max(6px, env(safe-area-inset-bottom) - 12px)`, still clear of the home indicator. In a
   browser tab (`0`) the browser's own toolbar is not part of that inset, so the bar, the scroll padding and the toasts
