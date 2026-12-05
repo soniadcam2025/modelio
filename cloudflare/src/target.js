@@ -40,6 +40,13 @@ export function dailyTokens(tokens, workingDays) {
   if (!Number.isInteger(tokens) || tokens < 1 || !Number.isInteger(workingDays) || workingDays < 1) return null;
   return Math.ceil(tokens / workingDays);
 }
+// Fill width for the Daily pill: achieved / target, clamped to 0–100. Unknown, non-numeric,
+// or a missing target is 0 (empty fill) — never invent an earned amount.
+export function dailyFillPercent(achieved, target) {
+  if (typeof achieved !== "number" || !Number.isFinite(achieved) || achieved < 0) return 0;
+  if (!Number.isInteger(target) || target < 1) return 0;
+  return Math.min(100, Math.max(0, (achieved / target) * 100));
+}
 // Remaining working days when we only know a count, not which days: assume any remaining calendar day
 // (including today) can still be a working day, but never more than the working-days setting.
 export function remainingWorkingDays(unixSeconds, workingDays) {
@@ -91,6 +98,36 @@ export function istMonthUtcRange(unixSeconds, { toNow = false } = {}) {
   const endUnix = Date.UTC(y, m + 1, 1) / 1000 - IST_OFFSET_SECONDS - 1;
   const toUnix = toNow ? Math.min(now, endUnix) : endUnix;
   return { month: monthKey(now), timezone: TARGET_TZ, from: isoZ(fromUnix), to: isoZ(toUnix), fromUnix, toUnix };
+}
+
+// A target day is 05:30 IST through 05:29:59 IST the next day, which is exactly one UTC calendar day
+// (05:30 IST = 00:00:00Z, 05:29:59 IST next day = 23:59:59Z). The day key is that UTC date, "YYYY-MM-DD".
+export function targetDayKey(unixSeconds) {
+  const d = new Date(Math.floor(Number(unixSeconds)) * 1000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
+// Validate a "YYYY-MM-DD" target-day key and return its inclusive UTC window, or null if it is not a real date.
+export function parseTargetDay(day) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ""));
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const fromUnix = Date.UTC(y, mo - 1, d) / 1000;
+  const check = new Date(fromUnix * 1000);
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== mo || check.getUTCDate() !== d) return null;
+  return { day: m[0], fromUnix, toUnix: fromUnix + 86400 - 1 };
+}
+
+// The UTC window of the IST target day that contains `unixSeconds` (or of `targetDay` when given).
+// { toNow: true } caps `to` at now, never past the day end and never before the day start.
+export function istTargetDayUtcRange(unixSeconds, { toNow = false, targetDay } = {}) {
+  const now = Math.floor(Number(unixSeconds));
+  const parsed = parseTargetDay(targetDay || targetDayKey(now));
+  if (!parsed) throw new TargetError("That target day is not a valid date.");
+  const { day, fromUnix, toUnix: endUnix } = parsed;
+  let toUnix = toNow ? Math.min(now, endUnix) : endUnix;
+  if (toUnix < fromUnix) toUnix = fromUnix;
+  return { day, timezone: TARGET_TZ, from: isoZ(fromUnix), to: isoZ(toUnix), fromUnix, toUnix };
 }
 
 // POST body for the Model Profile Setup page: the existing tokens + scope, plus optional working days and the daily switch.

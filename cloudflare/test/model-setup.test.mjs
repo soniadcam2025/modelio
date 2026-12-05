@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { hashPassword } from "../src/auth.js";
 import worker from "../src/index.js";
 import { fetchStudioModel, mapModelStats, modelStatsUrl, parseSetup, STUDIO_KEY_SECRET } from "../src/stripchat.js";
-import { istMonthUtcRange } from "../src/target.js";
+import { resetDailyEarningsCache } from "../src/daily.js";
+import { istMonthUtcRange, istTargetDayUtcRange } from "../src/target.js";
 import { makeD1 } from "./d1shim.mjs";
 
 // Stripchat is never called: every request goes to this fake, which records what the Worker sent.
@@ -240,4 +241,54 @@ test("model-stats: follows offset until the model's row is found", async () => {
   assert.equal((await r.json()).monthly_earnings, 777);
   assert.equal(calls.filter((c) => /models-earnings/.test(c.url)).length, 2);
   assert.match(calls[2].url, /&limit=20&offset=20$/);
+});
+
+test("model-stats: when Daily target is on, daily_earnings is today's total for the IST target day, never a fake 0", async () => {
+  resetDailyEarningsCache();
+  const e = env({ [STUDIO_KEY_SECRET]: FAKE_KEY });
+  const s = await linkedModel(e);
+  const posted = await call(e, s, "/api/monthly-target", { method: "POST", body: { tokens: 57200, scope: "all", working_days: 22, daily_enabled: true } });
+  assert.equal(posted.status, 200);
+  const dailyTokens = (await posted.json()).daily_tokens;
+  assert.equal(dailyTokens, Math.ceil(57200 / 22));
+
+  const isDay = (url) => /createdAtFrom=\d{4}-\d{2}-\d{2}T00%3A00%3A00Z/.test(String(url));
+  earningsReply = (url) => jsonRes({ data: [{ username: "lovdiksuck", earnings: { totalEarnings: isDay(url) ? 1200 : 9000 } }] })();
+  calls.length = 0;
+  const before = Math.floor(Date.now() / 1000);
+  const r = await call(e, s, "/api/model-stats");
+  const after = Math.floor(Date.now() / 1000);
+  assert.equal(r.status, 200);
+  const out = await r.json();
+  assert.equal(out.monthly_earnings, 9000);
+  assert.equal(out.daily_earnings, 1200);
+  assert.equal(out.daily_earnings_error, null);
+  assert.equal(out.daily_tokens, dailyTokens);
+  const day = istTargetDayUtcRange(before, { toNow: true });
+  assert.equal(out.day, day.day);
+  assert.equal(out.day_timezone, "Asia/Calcutta");
+  assert.equal(out.day_period.from, day.from);
+  const toUnix = Date.parse(out.day_period.to) / 1000;
+  assert.ok(toUnix >= before && toUnix <= after, "day to = now");
+  assert.equal(calls.filter((c) => /models-earnings/.test(c.url)).length, 2);
+
+  // short cache: a second Home open does not call Stripchat again for the same day
+  const r2 = await call(e, s, "/api/model-stats");
+  assert.equal((await r2.json()).daily_earnings, 1200);
+  assert.equal(calls.filter((c) => /models-earnings/.test(c.url) && isDay(c.url)).length, 1);
+
+  // a failed daily read leaves the month intact and shows unknown (null), never a made-up 0
+  resetDailyEarningsCache();
+  earningsReply = (url) => isDay(url)
+    ? jsonRes({ error: "RAW-UPSTREAM-BODY-DO-NOT-FORWARD" }, 500)()
+    : jsonRes({ data: [{ username: "lovdiksuck", earnings: { totalEarnings: 9000 } }] })();
+  const r3 = await call(e, s, "/api/model-stats");
+  const text = await r3.text();
+  assert.equal(text.includes(FAKE_KEY) || text.includes("RAW-UPSTREAM-BODY-DO-NOT-FORWARD"), false);
+  const out3 = JSON.parse(text);
+  assert.equal(r3.status, 200);
+  assert.equal(out3.monthly_earnings, 9000);
+  assert.equal(out3.daily_earnings, null, "unknown is null, never a fake 0");
+  assert.ok(out3.daily_earnings_error);
+  resetDailyEarningsCache();
 });

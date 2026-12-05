@@ -19,7 +19,7 @@ import { fetchMonthlyEarnings, fetchStudioModel, parseSetup, PRESET_STUDIOS, Str
 import { applyTarget, assertDailyReady, istMonthUtcRange, parseTargetBody, targetOut, TargetError } from "./target.js";
 import { featuredModel, listLiveModels, LiveModelsError, readSetup as readLiveCam, saveSetup as saveLiveCam, setupOut as liveCamOut } from "./livemodels.js";
 import { deleteSubscription, listSubscriptions, NOTIFY_LABELS, NOTIFY_TYPES, notifyType, parseSubscription, PushError, pushConfigured, pushToUser, readPrefs, saveSubscription, savePrefs, vapidConfig } from "./push.js";
-import { dailyProgress, runDailyIncomplete } from "./daily.js";
+import { dailyProgress, getDailyEarnings, runDailyIncomplete } from "./daily.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
 
 const SESSION_COOKIE = "sb_session";
@@ -735,18 +735,33 @@ function routes() {
   // Lifetime figures (stats, "Token balance" etc.) plus THIS month's earnings (IST calendar month, 1st 00:00 through now) from
   // the models-earnings endpoint. stats.tokens is the lifetime balance and is never used for the month. If only the earnings
   // call fails the answer is still 200 with monthly_earnings null and a short message; a model-stats failure keeps its status.
+  // When Daily target is on, today's achieved tokens (05:30 IST .. 05:29 IST next day = one UTC calendar day) are added via
+  // getDailyEarnings (short-cached, reusable by push notifications). A failed daily read is daily_earnings null, never a fake 0.
   add("GET", "/api/model-stats", async (c) => {
     const setup = await readSetup(c);
     if (!setup) return json({ error: "Set up your profile first.", code: "not_configured" }, 409);
     let stats;
     try { stats = await fetchStudioModel(c.env, setup.studio_username, setup.model_username); }
     catch (e) { if (e instanceof StripchatError) return scFail(e); throw e; }
-    const period = istMonthUtcRange(c.ops.now(), { toNow: true });
+    const now = c.ops.now();
+    const period = istMonthUtcRange(now, { toNow: true });
+    const target = targetOut(await readTarget(c), now);
+    const dailyOn = target.daily_enabled && Number.isInteger(target.daily_tokens) && target.daily_tokens >= 1;
     let monthly = null, monthlyError = null;
-    try { monthly = await fetchMonthlyEarnings(c.env, setup.studio_username, setup.model_username, period); }
-    catch (e) { monthlyError = e instanceof StripchatError ? e.message : "Couldn't load this month's earnings."; }
+    let daily = { tokens: null, error: null, period: null };
+    const monthlyP = fetchMonthlyEarnings(c.env, setup.studio_username, setup.model_username, period)
+      .then((v) => { monthly = v; })
+      .catch((e) => { monthlyError = e instanceof StripchatError ? e.message : "Couldn't load this month's earnings."; });
+    const dailyP = dailyOn
+      ? getDailyEarnings(c.env, c.ops, c.userId, null, { now }).then((d) => { daily = d; })
+      : Promise.resolve();
+    await Promise.all([monthlyP, dailyP]);
     return json({ ...setupOut(c, setup), stats, monthly_earnings: monthly, monthly_earnings_error: monthlyError,
-      month: period.month, month_timezone: period.timezone, period: { from: period.from, to: period.to } });
+      month: period.month, month_timezone: period.timezone, period: { from: period.from, to: period.to },
+      daily_earnings: daily.tokens, daily_earnings_error: daily.error || null,
+      daily_tokens: dailyOn ? target.daily_tokens : null,
+      day: daily.period?.day || null, day_timezone: daily.period ? daily.period.timezone : null,
+      day_period: daily.period ? { from: daily.period.from, to: daily.period.to } : null });
   });
 
   // ---- Monthly target (Model home card). Saved per signed-in admin in settings, same session + CSRF as the routes above.
