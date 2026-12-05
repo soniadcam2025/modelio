@@ -187,6 +187,7 @@ export class Ops {
 
   // Settings and features
   async getSetting(key, fallback = null) { const r = await this.one("SELECT value FROM settings WHERE key = ?", key); return r ? r.value : fallback; }
+  async deleteSetting(key) { await this.run("DELETE FROM settings WHERE key = ?", key); }
   async setSetting(key, value) {
     await this.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, String(value));
   }

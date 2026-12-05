@@ -103,7 +103,7 @@ async function api(path, { method = "GET", body } = {}) {
   const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin" });
   if (res.status === 401 && path !== "/api/login") { state.user = null; renderLogin(); throw new Error("Please sign in"); }
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
-  if (!res.ok) throw new Error((data && (data.error || data.detail)) || `Request failed (${res.status})`);
+  if (!res.ok) { const e = new Error((data && (data.error || data.detail)) || `Request failed (${res.status})`); e.status = res.status; throw e; }
   return data;
 }
 
@@ -552,11 +552,13 @@ async function renderLogin(message, notice) {
   const resetToken = (/^#reset=([a-f0-9]{64})$/.exec(location.hash || "") || [])[1];
   if (resetToken) return renderReset(resetToken);
   const withEmail = state.authMode === "supabase";
+  const inline = state.loginInline || ""; state.loginInline = ""; // wrong email, user ID or password: shown under the field
   // First visit on this device (Supabase sign-in only): onboarding first. It always has a Sign in link.
-  if (withEmail && !message && !notice && !onboarded()) return renderOnboarding();
+  if (withEmail && !message && !notice && !inline && !onboarded()) return renderOnboarding();
   const phone = isPhone();
   const prefill = state.loginPrefill || ""; state.loginPrefill = "";
-  const email = withEmail ? h("input", { id: "em", class: "inp" + (message ? " err" : ""), type: "email", autocomplete: "username", required: true, placeholder: "you@example.com", value: prefill }) : null;
+  const email = withEmail ? h("input", { id: "em", class: "inp" + (message || inline ? " err" : ""), type: "text", autocomplete: "username", autocapitalize: "none", autocorrect: "off", spellcheck: "false", required: true, placeholder: "Email or user ID", value: prefill, ...(inline ? { "aria-invalid": "true", "aria-describedby": "em-err" } : {}) }) : null;
+  const emailErr = inline ? h("div", { class: "help err", role: "alert", id: "em-err" }, inline) : null;
   const pw = h("input", { id: "pw", class: "inp" + (message ? " err" : ""), type: "password", autocomplete: "current-password", required: true });
   const eye = h("button", { type: "button", class: "btn btn-sm btn-ghost btn-icon eye-btn", "aria-label": "Show password", onclick: () => {
     const show = pw.type === "password";
@@ -573,14 +575,19 @@ async function renderLogin(message, notice) {
     submit.disabled = true;
     submit.replaceChildren(document.createTextNode("Signing in…"));
     try {
-      const r = await api("/api/login", { method: "POST", body: withEmail ? { email: email.value, password: pw.value } : { password: pw.value } });
+      const r = await api("/api/login", { method: "POST", body: withEmail ? { identifier: email.value, password: pw.value } : { password: pw.value } });
       markOnboarded(); state.csrf = r.csrf; state.user = r.user; route();
-    } catch (ex) { renderLogin(ex.message); }
+    } catch (ex) {
+      if (email) state.loginPrefill = email.value; // keep what was typed (never the password)
+      const wrong = !!email && ex.status === 401; // under the field, not as a banner
+      if (wrong) state.loginInline = ex.message;
+      renderLogin(wrong ? undefined : ex.message);
+    }
   } },
-    withEmail ? h("div", { class: "field" }, h("label", { for: "em" }, "Email"), email) : null,
+    withEmail ? h("div", { class: "field" }, h("label", { for: "em" }, "Email or user ID"), email, emailErr) : null,
     h("div", { class: "field" }, h("label", { for: "pw" }, "Password"), h("div", { class: "pw-wrap" }, pw, eye)),
     submit,
-    withEmail && state.passwordReset ? h("button", { type: "button", class: "link center", onclick: () => renderForgot(email.value) }, "Forgot password?") : null,
+    withEmail && state.passwordReset ? h("button", { type: "button", class: "link center", onclick: () => renderForgot(email.value.includes("@") ? email.value : "") }, "Forgot password?") : null,
     withEmail ? h("button", { type: "button", class: "link center", onclick: () => { ob.step = 1; ob.s1Rose = false; renderOnboarding(); } }, "New here? Create an account") : null);
   loginFrame(err, form);
   ((prefill && pw) || email || pw).focus();
@@ -704,7 +711,7 @@ function loginFrame(err, form, sub) {
     logoTile("lg"),
     h("h1", { class: "disp disp-xl" }, "Modelio"),
     h("p", { class: "faint sm" }, sub || (phone ? "Sign in here with your existing Stripchat email id" : "Control panel for your channel, group, VIP and bots.")));
-  const note = h("p", { class: "faint xs center" }, "Times are shown in India time (IST). Sessions last 12 hours.");
+  const note = h("p", { class: "faint xs center" }, "Times are shown in India time (IST). You stay signed in on this device until you sign out.");
   const foot = h("p", { class: "login-foot" }, "Developed by Zarp Studio");
   const card = phone
     ? h("div", { class: "shell-phone sk login-phone" },
@@ -2645,6 +2652,38 @@ const strengthHint = (pw) => !pw ? "" : pw.length < 6 ? "Too short: at least 6 c
 
 async function pageAccount(main) {
   const a = await api("/api/account");
+  // Owner admin only: give people a user ID they can sign in with. The server answers 403 to everyone else (no card then).
+  const idsCard = await (async () => {
+    let users;
+    try { users = (await api("/api/admin/users")).users; } catch { return null; }
+    const rows = users.map((u) => {
+      let on = !!u.login_id_enabled;
+      const id = h("input", { class: "inp", type: "text", maxlength: "64", autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false", placeholder: "User ID", "aria-label": `User ID for ${u.email}`, value: u.login_id || "" });
+      const sw = h("button", { type: "button", class: "switch", role: "switch", "aria-checked": String(on), "aria-label": `Allow sign-in with user ID for ${u.email}` });
+      const note = h("div", { class: "help err", role: "alert" });
+      const sync = () => { const has = !!id.value.trim(); if (!has) on = false; sw.disabled = !has; sw.setAttribute("aria-checked", String(on)); };
+      id.addEventListener("input", sync);
+      sw.addEventListener("click", () => { if (sw.disabled) return; on = !on; sw.setAttribute("aria-checked", String(on)); });
+      const save = h("button", { type: "button", class: "btn btn-sm", onclick: async () => {
+        note.textContent = ""; save.disabled = true;
+        try {
+          const r = await api(`/api/admin/users/${encodeURIComponent(u.user_id)}/login-id`, { method: "PUT", body: { login_id: id.value.trim(), enabled: on } });
+          id.value = r.login_id || ""; on = !!r.login_id_enabled; sync();
+          toast(r.login_id ? "Sign-in ID saved" : "Sign-in ID removed");
+        } catch (ex) { note.textContent = ex.message; }
+        save.disabled = false;
+      } }, "Save");
+      sync();
+      return h("div", { class: "field" },
+        h("strong", {}, u.name || u.email), u.name ? h("span", { class: "small muted" }, u.email) : null,
+        id,
+        h("div", { class: "toggle-row" }, h("span", { class: "small" }, "Allow sign-in with user ID"), sw),
+        note, save);
+    });
+    return h("section", { class: "card" }, h("h2", {}, "Sign-in IDs"),
+      h("p", { class: "small muted" }, "Everyone signs in with email and password. You can also give a person a user ID (for example their Stripchat ID) and allow them to sign in with it. IDs are unique, not case-sensitive. Switching it off stops ID sign-in at once; people who are already signed in stay signed in."),
+      ...rows);
+  })();
   const msg = (box, text, bad = false) => put(box, h("div", { class: `banner ${bad ? "bad" : ""}` }, text));
   // Password
   const cur = passwordInput("Current password", "current-password"), np = passwordInput("New password", "new-password"), cp = passwordInput("Confirm new password", "new-password");
@@ -2705,6 +2744,7 @@ async function pageAccount(main) {
             h("li", {}, `Authentication → URL Configuration → Redirect URLs: add ${location.origin}/** so the confirmation link brings you back here.`))) : null,
         emailForm) : null),
     h("section", { class: "card" }, h("h2", {}, "Sessions"), h("p", { class: "small muted" }, "Sign out every other browser or device that is signed in to this dashboard."), soForm),
+    idsCard,
     h("p", { class: "small muted" }, a.forgot_password
       ? "Forgot your password? Use “Forgot password?” on the sign-in screen: a one-hour reset link is emailed to your admin email. Passwords are never sent by email. Password and email changes, bot errors and new video-call bookings are also emailed to you."
       : "Forgot your password? Reset it in Supabase (Authentication → Users → your user → Send password recovery) or ask your developer; nothing here sends passwords by email."));

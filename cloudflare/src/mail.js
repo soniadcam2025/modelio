@@ -92,20 +92,29 @@ export async function sendMail(env, { to, subject, title, lines = [], button = n
   }
 }
 
-// The owner admin's current email, or null: the earliest-created Supabase Auth user with app_metadata.shakhira_admin
-// (the original admin; admins added by registration never receive the alerts). Placeholder addresses (.invalid,
-// example.com, …) can't receive mail, so they count as none.
-export async function adminEmail(env, fetchImpl = fetch) {
+// Every Supabase Auth user with app_metadata.shakhira_admin, or null when Supabase can't be read.
+export async function listAdmins(env, fetchImpl = fetch) {
   if (!env?.SUPABASE_URL || !env?.SUPABASE_SECRET_KEY) return null;
   try {
     const res = await fetchImpl(String(env.SUPABASE_URL).replace(/\/+$/, "") + "/auth/v1/admin/users?per_page=1000", {
       headers: { apikey: env.SUPABASE_SECRET_KEY, authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` } });
     if (!res.ok) return null;
-    const admins = ((await res.json()).users || []).filter((u) => u.app_metadata?.shakhira_admin === true);
-    const owner = admins.slice().sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")) || String(a.id).localeCompare(String(b.id)))[0];
-    const email = owner ? String(owner.email || "") : "";
-    return email && !PLACEHOLDER_RE.test(email) ? email : null;
+    return ((await res.json()).users || []).filter((u) => u.app_metadata?.shakhira_admin === true);
   } catch { return null; }
+}
+// The owner admin: the earliest-created admin (the original one; admins added by registration never receive the alerts).
+export const pickOwner = (admins) => admins.slice().sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")) || String(a.id).localeCompare(String(b.id)))[0] || null;
+export async function ownerAdmin(env, fetchImpl = fetch) {
+  const admins = await listAdmins(env, fetchImpl);
+  const owner = admins ? pickOwner(admins) : null;
+  return owner ? { id: String(owner.id), email: String(owner.email || "") } : null;
+}
+
+// The owner admin's current email, or null. Placeholder addresses (.invalid, example.com, …) can't receive mail, so
+// they count as none.
+export async function adminEmail(env, fetchImpl = fetch) {
+  const email = (await ownerAdmin(env, fetchImpl))?.email || "";
+  return email && !PLACEHOLDER_RE.test(email) ? email : null;
 }
 const PLACEHOLDER_RE = /@[^@]*\.(invalid|test|example|localhost)$|@example\.(com|net|org)$/i;
 

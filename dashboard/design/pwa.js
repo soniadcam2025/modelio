@@ -3,7 +3,7 @@
 //  1. Install: service worker registration, Android "Install app" (beforeinstallprompt), iPhone Add to Home Screen hint.
 //  2. App lock: fingerprint / face (WebAuthn platform authenticator), a PIN, and the account password as fallback.
 //     It gates opening the already-signed-in app on THIS phone. It does not replace sign-in: the server session
-//     cookie (HttpOnly, 12 hours) is unchanged, and the account password is never stored here.
+//     cookie (HttpOnly, kept until sign-out) is unchanged, and the account password is never stored here.
 //  3. Push alerts: client scaffolding only. No VAPID keys and no server endpoint exist yet (see PWA.md).
 //
 // No secrets in this file. Text is inserted with textContent via h(), never innerHTML. No inline styles (strict CSP).
@@ -250,14 +250,14 @@ export function showLock() {
       let mode = "password";
       try { mode = (await ui.api("/api/health")).auth || "password"; } catch { /* offline: password field only */ }
       const msg = h("p", { class: "lock-msg", role: "alert" });
-      const email = mode === "supabase" ? h("input", { type: "email", autocomplete: "username", required: true, "aria-label": "Sign-in email" }) : null;
+      const email = mode === "supabase" ? h("input", { type: "text", autocomplete: "username", autocapitalize: "none", autocorrect: "off", spellcheck: "false", required: true, "aria-label": "Email or user ID" }) : null;
       const pw = h("input", { type: "password", autocomplete: "current-password", required: true, "aria-label": "Account password" });
       const submit = h("button", { type: "submit", class: "btn btn-gold" }, "Unlock");
       const form = h("form", { onsubmit: async (e) => {
         e.preventDefault();
         submit.disabled = true;
         try {
-          const r = await ui.api("/api/login", { method: "POST", body: email ? { email: email.value, password: pw.value } : { password: pw.value } });
+          const r = await ui.api("/api/login", { method: "POST", body: email ? { identifier: email.value, password: pw.value } : { password: pw.value } });
           pw.value = "";
           ui.onSession?.(r); // the fresh session cookie comes with a fresh CSRF token
           writeLock({ ...readLock(), tries: 0 });
@@ -265,7 +265,7 @@ export function showLock() {
           ui.toast("Unlocked. You can change the PIN in More → This phone.");
         } catch (ex) { msg.textContent = ex.message; submit.disabled = false; pw.value = ""; }
       } },
-        email ? ui.field("Sign-in email", email) : null,
+        email ? ui.field("Email or user ID", email) : null,
         ui.field("Account password", pw),
         submit);
       ui.put(card, ...header("Enter your account password. It is checked by the server and not saved on this phone."), form, msg,

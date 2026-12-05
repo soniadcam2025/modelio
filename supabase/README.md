@@ -28,7 +28,7 @@ live bot D1 shakhira-vip ──(after approval L4: read-only member sync)──�
 - Email and password go through Supabase Auth.
 - The account must have `app_metadata.shakhira_admin = true`. Only the secret key can set this, so a user cannot grant it to themselves.
 - Public sign-up is disabled. A new password must be at least 6 characters; letters and numbers are fine.
-- After sign-in, the dashboard issues its own signed session cookie: HttpOnly, Secure, SameSite=Strict, valid 12 hours, plus a CSRF token.
+- After sign-in, the dashboard issues its own signed session cookie: HttpOnly, Secure, SameSite=Strict, kept 365 days and renewed on use (people stay signed in on that device until they sign out), plus a CSRF token. About once a day the Worker re-checks with Supabase that the account still exists, is still an admin and is not banned; if not, the session ends.
 - Failed sign-ins are rate-limited: 5 per address and 20 overall per 15 minutes.
 
 ### Migrations
@@ -64,8 +64,8 @@ update auth.users set raw_app_meta_data = raw_app_meta_data || '{"shakhira_admin
 ```
 
 To remove access, delete the user or set the flag to false.
-- Existing sessions end within 12 hours.
-- To end them at once, rotate `DASHBOARD_SECRET` on the Worker (`wrangler secret put DASHBOARD_SECRET -c wrangler.production.toml`).
+- Within a day the daily account check ends that person's sessions (deleted, no longer an admin, or banned).
+- To end every session at once, rotate `DASHBOARD_SECRET` on the Worker (`wrangler secret put DASHBOARD_SECRET -c wrangler.production.toml`).
 
 ## Backups, monitoring and rollback
 
