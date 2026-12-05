@@ -1131,9 +1131,10 @@ html[data-standalone="0"] .toasts{bottom:calc(82px + var(--ph-tabbar-bottom) + 5
 .lc-sub{margin:0;font:500 12.5px/1.35 var(--ph-font, inherit);color:var(--ph-text2, rgba(255,255,255,.68));text-align:center}
 .lc-lead{text-align:center}
 .lc-chips{display:flex;flex-wrap:wrap;gap:6px}
-.lc-chip{min-height:36px;padding:0 12px;border:0;border-radius:999px;background:var(--ph-field, rgba(0,0,0,.28));box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.13));color:var(--ph-text, inherit);font:600 13px/1 var(--ph-font, inherit);cursor:pointer}
+.lc-chip{min-height:44px;padding:0 14px;border:0;border-radius:999px;background:var(--ph-field, rgba(0,0,0,.28));box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.13));color:var(--ph-text, inherit);font:600 13px/1 var(--ph-font, inherit);cursor:pointer;-webkit-tap-highlight-color:transparent}
 .lc-chip[aria-pressed="true"],.lc-chip.on{background:var(--ph-grad, rgba(255,107,158,.35));color:var(--ph-accent-ink, inherit);box-shadow:inset 0 1px 1px var(--ph-glass-hi, rgba(255,255,255,.3))}
-.lc-any{font:600 13px/36px var(--ph-font, inherit);color:var(--ph-text2, rgba(255,255,255,.68))}
+.lc-any{font:600 13px/44px var(--ph-font, inherit);color:var(--ph-text2, rgba(255,255,255,.68))}
+.lc-actions{display:flex;flex-direction:column;gap:8px;margin-top:4px}
 .lc-switch{display:flex;align-items:center;justify-content:space-between;gap:10px;font:600 15px/1.2 var(--ph-font, inherit)}
 .guard-bg{position:fixed;inset:0;z-index:90;display:grid;place-items:center;padding:24px;background:rgba(0,0,0,.45);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
 .guard-modal{width:min(100%,340px);padding:20px 18px 16px;border-radius:26px;background:var(--ph-bar, rgba(34,28,32,.86));color:var(--ph-text, rgb(255,247,250));backdrop-filter:blur(30px) saturate(190%);-webkit-backdrop-filter:blur(30px) saturate(190%);box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.13)),inset 0 1px 1px var(--ph-glass-hi, rgba(255,255,255,.2)),0 24px 48px -16px rgba(0,0,0,.8)}

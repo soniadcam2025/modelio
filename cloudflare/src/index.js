@@ -786,7 +786,7 @@ function routes() {
   });
 
   // Live models for the Model home grid. Public Stripcash Models API, short-cached and paged (10 at a time).
-  // The admin's own Live Cam Setup (count, countries, categories, Show my Card) is applied here, so the cache key follows it.
+  // The admin's own Live Cam Setup (count, countries, genders, categories, Show my Card) is applied here, so the cache key follows it.
   const liveFail = (e) => { if (e instanceof LiveModelsError) return json({ error: e.message, code: e.code }, e.status); throw e; };
   add("GET", "/api/live-models", async (c) => {
     try { return json(await listLiveModels(c.url, { setup: await readLiveCam(c.ops, c.userId) })); } catch (e) { return liveFail(e); }
@@ -804,7 +804,7 @@ function routes() {
   add("PUT", "/api/live-cam-setup", async (c) => {
     try {
       const saved = await saveLiveCam(c.ops, c.userId, await body(c.request), c.ops.now());
-      await c.ops.audit(c.actor, "live_cam_setup", `${saved.count} cards, ${saved.countries.length} countries, ${saved.categories.length} categories${saved.show_card ? ", my card" : ""}`);
+      await c.ops.audit(c.actor, "live_cam_setup", `${saved.count} cards, ${saved.countries.length} countries, ${saved.genders.join("/")}, ${saved.categories.length} categories${saved.show_card ? ", my card" : ""}`);
       return json(liveCamOut(saved));
     } catch (e) { return liveFail(e); }
   });
