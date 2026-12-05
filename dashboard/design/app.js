@@ -301,6 +301,8 @@ function syncThemeControls() {
       b.setAttribute("aria-checked", String(on));
     });
   }
+  const tile = document.querySelector(".appearance-row .ph-tile");
+  if (tile) tile.replaceChildren(icon(themeIconName()));
 }
 function ambients() {
   return h("div", { class: "amb", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"));
@@ -335,32 +337,37 @@ function phoneMenuRow(id) {
 }
 function appearanceCard() {
   const theme = document.documentElement.dataset.theme || "system";
-  const opts = [["light", "Light", "sun"], ["dark", "Dark", "moon"], ["system", "System", "auto"]];
-  return h("section", { class: "card appearance" },
-    h("div", { class: "ph-row appearance-h" }, h("span", { class: "ph-tile" }, icon("sun")), h("b", {}, "Appearance")),
-    h("div", { class: "seg", "data-n": "3", "data-theme-seg": "", role: "radiogroup", "aria-label": "Appearance" },
-      opts.map(([id, label, name]) => h("button", { type: "button", class: "seg-btn" + (id === theme ? " on" : ""), role: "radio", "aria-checked": String(id === theme),
-        onclick: () => applyTheme(id, true) }, icon(name), " ", label))),
+  const opts = [["light", "Light"], ["dark", "Dark"], ["system", "System"]];
+  return h("section", { class: "card flush appearance" },
+    h("div", { class: "ph-row appearance-row" },
+      h("span", { class: "ph-tile" }, icon(themeIconName())),
+      h("span", { class: "tx" }, h("b", {}, "Appearance")),
+      h("div", { class: "seg appearance-seg", "data-n": "3", "data-theme-seg": "", role: "radiogroup", "aria-label": "Appearance" },
+        opts.map(([id, label]) => h("button", { type: "button", class: "seg-btn" + (id === theme ? " on" : ""), role: "radio", "aria-checked": String(id === theme),
+          onclick: () => applyTheme(id, true) }, label)))),
     h("p", { class: "foot" }, "System follows your iPhone's light or dark setting."));
 }
 function phoneMenuBody() {
   const groups = [
-    ["", ["overview", "analytics"]],
+    ["Dashboard", ["overview", "analytics"]],
     ["Publishing", ["tg-create", "content", "calendar", "media", "tg-paid"]],
-    ["VIP audience", ["subscribers", "joins", "moderation"]],
+    ["Audience", ["subscribers", "joins", "moderation"]],
     ["Automation", ["automation", "videocalls", "settings", "bots"]],
     ["Live cam", ["livecam", "modelprofile"]],
-    ["System", ["account", "security", "activity"]],
+    ["Account & security", ["account", "security", "activity"]],
   ];
   const blocks = [appearanceCard()];
   for (const [title, ids] of groups) {
     const visible = ids.filter(pageVisible);
     if (!visible.length) continue;
-    if (title) blocks.push(h("p", { class: "phone-sec" }, title));
-    blocks.push(h("section", { class: "card flush" }, h("div", { class: "ph-list" }, visible.map((id) => phoneMenuRow(id)))));
+    blocks.push(h("div", { class: "menu-group" },
+      h("p", { class: "phone-sec" }, title),
+      h("section", { class: "card flush" }, h("div", { class: "ph-list" }, visible.map((id) => phoneMenuRow(id))))));
   }
-  blocks.push(h("button", { type: "button", class: "btn glassy signout", onclick: signOut }, "Sign out"));
-  return blocks;
+  return h("div", { class: "menu-stack" }, blocks);
+}
+function signOutRow() {
+  return h("button", { type: "button", class: "signout-row", onclick: signOut }, "Sign out");
 }
 
 const NAV_ICON = {
@@ -971,7 +978,9 @@ async function route() {
     const main = renderShell("menu");
     armGuard(main);
     const phoneSlot = h("div", { class: "pwa-slot" });
-    put(main, h("p", { class: "sub" }, "Everything in Modelio, one tap away."), phoneMenuBody(), phoneSlot);
+    put(main, h("div", { class: "menu-page" },
+      h("p", { class: "sub menu-lead" }, "Everything in Modelio, one tap away."),
+      phoneMenuBody(), phoneSlot, signOutRow()));
     loadPhoneExtras().then((m) => m?.renderSettings(phoneSlot));
     refreshNavMeta();
     paintClock();

@@ -21,7 +21,8 @@ test("design UI uses the Modelio app name, not Shakhira Admin", () => {
   assert.match(appJs, /h\("b", \{ class: "shimmer" \}, "MODELIO"\)/);
   assert.equal(appJs.includes("Shakhira Admin"), false);
   assert.equal(pwaJs.includes("Shakhira Admin is locked"), false);
-  assert.match(pwaJs, /"Install Modelio"/);
+  assert.match(pwaJs, /onclick: promptInstall }, "Install"/);
+  assert.match(pwaJs, /showNotification\("Modelio"/);
   assert.match(swSrc, /data\.title \|\| "Modelio"/);
 });
 
