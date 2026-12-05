@@ -1000,7 +1000,9 @@ html[data-mode="light"] .shell-phone button.tgt-set{color:white}
 .tgt-opts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .tgt-opt{display:flex;align-items:center;gap:7px;min-height:40px;padding:0 12px;border-radius:14px;background:var(--ph-field);box-shadow:inset 0 0 0 1px var(--ph-edge);font:600 13.5px/1 var(--ph-font);color:var(--ph-text);cursor:pointer}
 .tgt-opt input{accent-color:var(--ph-accent);margin:0}
-.tgt-hint{margin:0;font:500 12.5px/1.35 var(--ph-font);color:var(--ph-text2)}
+.tgt-hint{margin:0;font:500 12.5px/1.35 var(--ph-font);color:var(--ph-text2);text-align:center}
+.tgt-daily{display:flex;justify-content:flex-start;margin:10px 0 0}
+.tgt-daily-pill{height:22px;padding:0 10px;border-radius:11px;background:var(--ph-field);box-shadow:inset 0 0 0 1px var(--ph-accent);color:var(--ph-accent);font:700 11px/22px var(--ph-font)}
 .tgt-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 
 /* app lock (pwa.js). The overlay hides #app until passed. */

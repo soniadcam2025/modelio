@@ -16,7 +16,7 @@ import { emailAlert, listAdmins, mailConfigured, pickOwner } from "./mail.js";
 import { LoginIdError, clearLoginId, lookupLoginUid, readLoginIds, setLoginId } from "./loginid.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import { fetchMonthlyEarnings, fetchStudioModel, parseSetup, PRESET_STUDIOS, StripchatError, studioKeyConfigured } from "./stripchat.js";
-import { applyTarget, istMonthUtcRange, parseTarget, resolveTarget, TargetError } from "./target.js";
+import { applyTarget, assertDailyReady, istMonthUtcRange, parseTargetBody, targetOut, TargetError } from "./target.js";
 import { featuredModel, listLiveModels, LiveModelsError, readSetup as readLiveCam, saveSetup as saveLiveCam, setupOut as liveCamOut } from "./livemodels.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
 
@@ -751,14 +751,20 @@ function routes() {
   // "current" = this IST calendar month only; "all" = every month. See target.js. ----
   const targetKey = (c) => "monthly_target" + (c.userId ? ":" + c.userId : "");
   const readTarget = async (c) => { try { return JSON.parse((await c.ops.getSetting(targetKey(c))) || "null"); } catch { return null; } };
-  add("GET", "/api/monthly-target", async (c) => json(resolveTarget(await readTarget(c), c.ops.now())));
+  add("GET", "/api/monthly-target", async (c) => json(targetOut(await readTarget(c), c.ops.now())));
   add("POST", "/api/monthly-target", async (c) => {
-    let t;
-    try { t = parseTarget(await body(c.request)); } catch (e) { if (e instanceof TargetError) return json({ error: e.message }, 400); throw e; }
     const now = c.ops.now();
-    await c.ops.setSetting(targetKey(c), JSON.stringify(applyTarget(await readTarget(c), t, now)));
+    const prev = await readTarget(c);
+    let t, out;
+    try {
+      t = parseTargetBody(await body(c.request), targetOut(prev, now).days_in_month);
+      out = assertDailyReady(prev, now, t);
+    } catch (e) { if (e instanceof TargetError) return json({ error: e.message }, 400); throw e; }
+    await c.ops.setSetting(targetKey(c), JSON.stringify(applyTarget(prev, t, now)));
     await c.ops.audit(c.actor, "monthly_target", `${t.scope}: ${t.tokens}`);
-    return json(resolveTarget(await readTarget(c), now));
+    const days = out.working_days != null ? `${out.working_days} days` : "no working days";
+    await c.ops.audit(c.actor, "model_profile_setup", `${t.scope}: ${t.tokens}, ${days}, daily ${out.daily_enabled ? "on" : "off"}`);
+    return json(targetOut(await readTarget(c), now));
   });
 
   // Live models for the Model home grid. Public Stripcash Models API, short-cached and paged (10 at a time).

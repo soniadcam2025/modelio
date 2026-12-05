@@ -236,6 +236,7 @@ const PAGES = [
   ["settings", "Features & settings", pageSettings],
   ["bots", "Bots & channels", pageBots],
   ["livecam", "Live Cam Setup", pageLiveCam],
+  ["modelprofile", "Model Profile Setup", pageModelProfile],
   ["analytics", "Analytics", pageAnalytics],
   ["security", "Security & backups", pageSecurity],
   ["account", "Admin account", pageAccount],
@@ -252,6 +253,7 @@ const NAV = [
   { group: "automation", label: "Automation", children: ["automation", "videocalls", "settings", "bots"] },
   { id: "analytics" },
   { id: "livecam" },
+  { id: "modelprofile" },
   { group: "system", label: "System", children: ["account", "security", "activity"] },
 ];
 const NAV_LABEL = {};
@@ -347,7 +349,7 @@ function phoneMenuBody() {
     ["Publishing", ["tg-create", "content", "calendar", "media", "tg-paid"]],
     ["VIP audience", ["subscribers", "joins", "moderation"]],
     ["Automation", ["automation", "videocalls", "settings", "bots"]],
-    ["Live cam", ["livecam"]],
+    ["Live cam", ["livecam", "modelprofile"]],
     ["System", ["account", "security", "activity"]],
   ];
   const blocks = [appearanceCard()];
@@ -364,7 +366,7 @@ function phoneMenuBody() {
 const NAV_ICON = {
   overview: "overview", "tg-create": "create", content: "scheduled", calendar: "calendar", media: "media", "tg-paid": "paid",
   subscribers: "subscribers", joins: "join", moderation: "moderation", automation: "automations", videocalls: "videocalls",
-  settings: "features", bots: "bots", livecam: "livecam", analytics: "analytics", account: "admin", security: "security", activity: "activity",
+  settings: "features", bots: "bots", livecam: "livecam", modelprofile: "person", analytics: "analytics", account: "admin", security: "security", activity: "activity",
 };
 // Stroke-path icon map (viewBox 0 0 24 24). Phone-bar keys use official Lucide outlines (ISC License,
 // Copyright (c) 2026 Lucide Icons and Contributors; https://github.com/lucide-icons/lucide), inlined
@@ -1029,65 +1031,29 @@ function memberSinceValue(mmYYYY) {
 // The month is the IST (Asia/Calcutta) calendar month, decided by the Worker. "Earned" is this month's earnings
 // (monthly_earnings from /api/model-stats, read by the Worker from the studio models-earnings endpoint), NOT the lifetime
 // Token balance. Unknown (not loaded, or the earnings call failed) shows "—", never a made-up 0; a real 0 shows 0.
+// Editing (the former Change / in-card form) now lives on Model Profile Setup. "Set Target" opens that page.
+// When Daily target is on, a small pill shows the fixed daily figure (monthly target / working days, rounded up).
 function monthlyTargetCard({ onRetry } = {}) {
   const el = h("section", { class: "card tgt-card", "aria-labelledby": "tgt-h" });
   let target; // undefined = still loading; { tokens: null } = unset for this month
-  let editing = false, busy = false;
-  let draft = { tokens: "", scope: "current" };
   let earned; // undefined = not loaded yet, null = couldn't load, number = this month's earnings so far
   let earnErr = null; // short message when the earnings read failed
   const eyebrow = (...extra) => h("div", { class: "tgt-top" }, h("p", { class: "eyebrow", id: "tgt-h" }, "Monthly target"), ...extra);
+  const goSetup = () => { location.hash = "#modelprofile"; };
 
-  function form() {
-    const msg = h("p", { class: "setup-msg", role: "alert", "aria-live": "assertive" });
-    const input = h("input", { id: "tgt-in", class: "inp", type: "number", inputmode: "numeric", min: "1", step: "1", placeholder: "Tokens, e.g. 50000",
-      value: draft.tokens, oninput: (e) => { draft.tokens = e.target.value; msg.textContent = ""; } });
-    const hint = h("p", { class: "tgt-hint" });
-    const setHint = () => { hint.textContent = draft.scope === "all" ? "Same target every month." : "This month only. You will set it again next month."; };
-    const opts = [["current", "Current month"], ["all", "All months"]].map(([v, label]) =>
-      h("label", { class: "tgt-opt" },
-        h("input", { type: "radio", name: "tgt-scope", value: v, checked: draft.scope === v, onchange: () => { draft.scope = v; setHint(); } }),
-        h("span", {}, label)));
-    setHint();
-    const save = h("button", { type: "submit", class: "btn btn-gold" }, "Save");
-    return h("form", { class: "tgt-form", novalidate: true, onsubmit: async (e) => {
-      e.preventDefault();
-      const tokens = Number(String(draft.tokens).trim());
-      if (!Number.isInteger(tokens) || tokens < 1) { msg.textContent = "Enter a whole number of tokens."; input.focus(); return; }
-      busy = true; save.disabled = true; save.textContent = "Saving…";
-      try {
-        target = await api("/api/monthly-target", { method: "POST", body: { tokens, scope: draft.scope } });
-        editing = false; paint(); toast("Target saved");
-      } catch (err) {
-        msg.textContent = /failed to fetch|network/i.test(err.message) ? "Couldn't reach the server. Check your connection and try again." : err.message;
-        busy = false; save.disabled = false; save.textContent = "Save";
-      }
-    } },
-      h("label", { class: "tgt-lab", for: "tgt-in" }, "Target (tokens)"), input,
-      h("div", { class: "tgt-opts", role: "radiogroup", "aria-label": "Apply target to" }, opts), hint, msg,
-      h("div", { class: "tgt-actions" },
-        save,
-        h("button", { type: "button", class: "btn btn-ghost", onclick: () => { editing = false; paint(); } }, "Cancel")));
-  }
-  const openForm = () => {
-    editing = true;
-    draft = { tokens: target?.tokens ? String(target.tokens) : "", scope: target?.scope || "current" };
-    paint();
-    el.querySelector("#tgt-in")?.focus();
-  };
   function paint() {
-    if (editing) { put(el, eyebrow(), form()); return; }
     if (target === undefined) { put(el, eyebrow(), h("div", { class: "tgt-center" })); return; }
     if (!target.tokens) {
       put(el, eyebrow(), h("div", { class: "tgt-center" },
-        h("button", { type: "button", class: "tgt-set", onclick: openForm }, "Set Target")));
+        h("button", { type: "button", class: "tgt-set", onclick: goSetup }, "Set Target")));
       return;
     }
     const known = typeof earned === "number";
     const pct = known ? Math.min(100, Math.round((earned / target.tokens) * 100)) : 0;
     const step = Math.min(100, Math.max(0, Math.round(pct / 5) * 5));
+    const dailyOn = target.daily_enabled && Number.isInteger(target.daily_tokens) && target.daily_tokens >= 1;
     put(el,
-      eyebrow(h("button", { type: "button", class: "model-change", onclick: openForm }, "Change")),
+      eyebrow(),
       h("div", { class: "tgt-row" },
         h("p", {}, h("span", { class: "numgrad" }, known ? num(earned) : DASH), h("span", { class: "tgt-of" }, ` / ${num(target.tokens)} tokens`)),
         h("b", { class: "tgt-pct" }, known ? `${pct}%` : DASH)),
@@ -1095,18 +1061,21 @@ function monthlyTargetCard({ onRetry } = {}) {
         ...(known ? { "aria-valuenow": String(pct) } : {}) },
         h("i", { class: `w-${step}` })),
       h("p", { class: "tgt-rem" }, icon("stack"), `${known ? num(Math.max(0, target.tokens - earned)) : DASH} remaining`),
+      dailyOn ? h("p", { class: "tgt-daily" },
+        h("span", { class: "ph-pill tgt-daily-pill", "aria-label": `Daily target ${num(target.daily_tokens)} tokens` },
+          `Daily Target · ${num(target.daily_tokens)}`)) : null,
       earnErr ? h("div", { class: "tgt-err", role: "alert" }, h("span", {}, earnErr),
         onRetry ? h("button", { type: "button", class: "model-change", onclick: onRetry }, "Retry") : null) : null);
   }
   paint();
   return {
     el,
-    set(t) { target = t; if (!editing) paint(); },
+    set(t) { target = t; paint(); },
     // value: this month's earnings (number) or null when unknown; error: short message shown with Retry when null.
     setEarnings(value, error = null) {
       earned = Number.isFinite(value) && value >= 0 ? value : null;
       earnErr = earned === null ? error : null;
-      if (!editing) paint();
+      paint();
     },
   };
 }
@@ -1239,14 +1208,13 @@ function liveModelsSection() {
   return { el: section };
 }
 
-function modelHome(model = {}, { onChange, onRetry, targetEl, liveEl } = {}) {
+function modelHome(model = {}, { onRetry, targetEl, liveEl } = {}) {
   const { setup, stats, error } = model;
   const st = stats || {};
   const extras = stats ? [st.country, st.language].filter(Boolean).join(" · ") : "";
   return [
     setup ? h("div", { class: "model-id" },
-      h("span", { class: "demo-badge", title: `@${setup.model_username} · ${setup.studio_username}${extras ? ` · ${extras}` : ""}` }, `@${setup.model_username} · ${setup.studio_username}${extras ? ` · ${extras}` : ""}`),
-      onChange ? h("button", { type: "button", class: "model-change", onclick: onChange }, "Change") : null) : null,
+      h("span", { class: "demo-badge", title: `@${setup.model_username} · ${setup.studio_username}${extras ? ` · ${extras}` : ""}` }, `@${setup.model_username} · ${setup.studio_username}${extras ? ` · ${extras}` : ""}`)) : null,
     error ? h("div", { class: "model-err", role: "alert" }, icon("alert"), h("span", {}, error),
       onRetry ? h("button", { type: "button", class: "model-change", onclick: onRetry }, "Retry") : null) : null,
     targetEl || monthlyTargetCard().el,
@@ -1331,7 +1299,7 @@ async function pageHome(main) {
   let telegramLoaded = false;
   let model = { setup: null, stats: null, error: null };
   const paintModel = () => {
-    put(content, modelHome(model, { onChange: () => openOverlay("form"), onRetry: loadStats, targetEl: tcard.el, liveEl: live.el }));
+    put(content, modelHome(model, { onRetry: loadStats, targetEl: tcard.el, liveEl: live.el }));
     paintGreet();
   };
   function closeOverlay() {
@@ -3018,6 +2986,164 @@ async function pageLiveCam(main) {
     card("Category", "Pick as many as you like. Models matching any of them are shown.", cats),
     card("Show my Card", "Shows your own model first, on its own card above the grid.",
       h("div", { class: "lc-switch" }, h("span", {}, "Show my Card"), sw), nameIn),
+    msg, saveBtn);
+  paint();
+}
+
+// ---------- Model Profile Setup (Menu → Live cam, after Live Cam Setup) ----------
+// Holds the two flows that used to be "Change" on Home: the model/studio profile, and the monthly target.
+// Working days (this IST month, 1..days in the month) and the Daily target switch are saved alongside the
+// existing monthly_target:<userId> settings row (no schema change). Daily figure = ceil(monthly / working days).
+function ceilDaily(tokens, days) {
+  const t = Number(tokens), d = Number(days);
+  if (!Number.isInteger(t) || t < 1 || !Number.isInteger(d) || d < 1) return null;
+  return Math.ceil(t / d);
+}
+
+async function pageModelProfile(main) {
+  const [setup, target, stats] = await Promise.all([
+    api("/api/model-setup").catch(() => null),
+    api("/api/monthly-target"),
+    api("/api/model-stats").catch(() => null),
+  ]);
+  const daysInMonth = target.days_in_month || 31;
+  const monthLabel = (() => {
+    const [y, m] = String(target.month || "").split("-");
+    if (!y || !m) return "this month";
+    const name = new Date(Date.UTC(Number(y), Number(m) - 1, 1)).toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+    return name;
+  })();
+  const pick = (t) => ({
+    tokens: t.tokens ? String(t.tokens) : "",
+    scope: t.scope || "current",
+    working_days: t.working_days ? String(t.working_days) : "",
+    daily_enabled: !!t.daily_enabled,
+  });
+  let saved = pick(target);
+  let draft = pick(target);
+  let busy = false;
+  const earned = Number.isFinite(stats?.monthly_earnings) && stats.monthly_earnings >= 0 ? stats.monthly_earnings : null;
+  const norm = (d) => JSON.stringify({
+    tokens: String(d.tokens || "").trim(),
+    scope: d.scope === "all" ? "all" : "current",
+    working_days: String(d.working_days || "").trim(),
+    daily_enabled: !!d.daily_enabled,
+  });
+  const dirty = () => norm(draft) !== norm(saved);
+  const msg = h("p", { class: "help err", role: "alert", "aria-live": "assertive" });
+  const live = h("p", { class: "lc-sub mp-live", "aria-live": "polite" });
+
+  // --- profile (same Verify flow as the home overlay) ---
+  const current = setup && setup.configured ? setup : setup;
+  const modelIn = h("input", { id: "mp-model", class: "inp", name: "model_username", autocomplete: "off", autocapitalize: "off", spellcheck: "false", required: true,
+    maxlength: "64", placeholder: "e.g. ProudRain", "aria-label": "Model username", value: current?.model_username || "" });
+  const preset = current?.studio_choice && MODEL_STUDIOS.includes(current.studio_choice) ? current.studio_choice : current?.studio_username ? "others" : "";
+  const studio = h("select", { id: "mp-studio", class: "inp", name: "studio", required: true, "aria-label": "Studio" },
+    h("option", { value: "", selected: !preset, disabled: true }, "Choose your studio"),
+    MODEL_STUDIOS.map((sname) => h("option", { value: sname, selected: preset === sname }, sname)),
+    h("option", { value: "others", selected: preset === "others" }, "Others"));
+  const other = h("input", { id: "mp-other", class: "inp", name: "studio_other", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: "64",
+    placeholder: "Your studio username", "aria-label": "Studio username", value: preset === "others" ? current?.studio_username || "" : "" });
+  const otherField = h("div", { class: "field" }, h("label", { for: "mp-other" }, "Studio username"), other);
+  const profMsg = h("p", { class: "help err", role: "alert", "aria-live": "assertive" });
+  const verifyBtn = h("button", { type: "submit", class: "btn btn-gold w-full" }, "Verify and continue");
+  const syncOther = () => { otherField.hidden = studio.value !== "others"; };
+  studio.addEventListener("change", () => { syncOther(); profMsg.textContent = ""; if (!otherField.hidden) other.focus(); });
+  syncOther();
+  const profForm = h("form", { class: "mp-prof", novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    profMsg.textContent = "";
+    const payload = { model_username: modelIn.value.trim(), studio: studio.value, studio_other: other.value.trim() };
+    if (!payload.model_username) { profMsg.textContent = "Enter your model username."; modelIn.focus(); return; }
+    if (!payload.studio) { profMsg.textContent = "Choose your studio."; studio.focus(); return; }
+    if (payload.studio === "others" && !payload.studio_other) { profMsg.textContent = "Enter your studio username."; other.focus(); return; }
+    verifyBtn.disabled = true; verifyBtn.textContent = "Checking with Stripchat…";
+    try {
+      const res = await api("/api/model-setup", { method: "POST", body: payload });
+      toast("Profile linked");
+      modelIn.value = res.model_username || modelIn.value;
+    } catch (err) {
+      profMsg.textContent = /failed to fetch|network/i.test(err.message) ? "Couldn't reach the server. Check your connection and try again." : err.message;
+    } finally { verifyBtn.disabled = false; verifyBtn.textContent = "Verify and continue"; }
+  } },
+    h("div", { class: "field" }, h("label", { for: "mp-model" }, "Model username"), modelIn),
+    h("div", { class: "field" }, h("label", { for: "mp-studio" }, "Studio"), studio),
+    otherField, profMsg, verifyBtn);
+
+  // --- monthly target + working days + daily switch ---
+  const tokenIn = h("input", { id: "mp-tgt", class: "inp", type: "number", inputmode: "numeric", min: "1", step: "1",
+    placeholder: "Tokens, e.g. 50000", "aria-label": "Target (tokens)", value: draft.tokens, oninput: (e) => { draft.tokens = e.target.value; msg.textContent = ""; paint(); } });
+  const hint = h("p", { class: "tgt-hint" });
+  const daysIn = h("input", { id: "mp-days", class: "inp", type: "number", inputmode: "numeric", min: "1", max: String(daysInMonth), step: "1",
+    placeholder: `1 to ${daysInMonth}`, "aria-label": "Working days this month", value: draft.working_days,
+    oninput: (e) => { draft.working_days = e.target.value; msg.textContent = ""; paint(); } });
+  const sw = h("button", { type: "button", class: "switch", role: "switch", "aria-checked": "false", "aria-label": "Daily target",
+    onclick: () => { draft.daily_enabled = !draft.daily_enabled; paint(); } });
+  const saveBtn = h("button", { type: "button", class: "btn btn-gold w-full", onclick: () => save() }, "Save");
+
+  function paint() {
+    hint.textContent = draft.scope === "all" ? "Same target every month." : "This month only. You will set it again next month.";
+    sw.setAttribute("aria-checked", String(!!draft.daily_enabled));
+    const tokens = Number(String(draft.tokens).trim());
+    const days = Number(String(draft.working_days).trim());
+    const daily = ceilDaily(tokens, days);
+    const lines = [];
+    if (draft.daily_enabled && daily) lines.push(`Daily target · ${num(daily)} tokens (${num(tokens)} ÷ ${days} working days, rounded up).`);
+    else if (draft.daily_enabled) lines.push("Turn on Daily target after you set a monthly target and how many days you will work.");
+    else if (daily) lines.push(`If you turn Daily target on, the figure will be ${num(daily)} tokens a day.`);
+    if (draft.daily_enabled && daily && earned != null && Number.isInteger(tokens) && tokens >= 1 && Number.isInteger(days) && days >= 1) {
+      const rem = Math.max(0, tokens - earned);
+      const remDays = Math.max(1, Math.min(days, (target.days_in_month || daysInMonth) - (target.day_of_month || 1) + 1));
+      lines.push(`About ${num(Math.ceil(rem / remDays))} left per remaining working day (${num(rem)} tokens, ${remDays} day${remDays === 1 ? "" : "s"} left).`);
+    }
+    live.textContent = lines.join(" ");
+    saveBtn.disabled = busy;
+    saveBtn.textContent = busy ? "Saving…" : dirty() ? "Save" : "Saved";
+  }
+
+  async function save() {
+    msg.textContent = "";
+    const tokens = Number(String(draft.tokens).trim());
+    if (!Number.isInteger(tokens) || tokens < 1) { msg.textContent = "Enter a whole number of tokens."; tokenIn.focus(); return false; }
+    const daysRaw = String(draft.working_days || "").trim();
+    let working_days = null;
+    if (daysRaw) {
+      working_days = Number(daysRaw);
+      if (!Number.isInteger(working_days) || working_days < 1 || working_days > daysInMonth) {
+        msg.textContent = `Working days must be a whole number from 1 to ${daysInMonth} (days in ${monthLabel}).`;
+        daysIn.focus(); return false;
+      }
+    }
+    if (draft.daily_enabled && working_days == null) { msg.textContent = "Enter how many days you will work this month to turn Daily target on."; daysIn.focus(); return false; }
+    busy = true; paint();
+    try {
+      const r = await api("/api/monthly-target", { method: "POST", body: { tokens, scope: draft.scope === "all" ? "all" : "current", working_days, daily_enabled: !!draft.daily_enabled } });
+      saved = pick(r); draft = pick(r); tokenIn.value = draft.tokens; daysIn.value = draft.working_days;
+      toast("Model Profile Setup saved");
+      return true;
+    } catch (e) {
+      msg.textContent = e.message; toast(e.message, true);
+      return false;
+    } finally { busy = false; paint(); }
+  }
+
+  const opts = [["current", "Current month"], ["all", "All months"]].map(([v, label]) =>
+    h("label", { class: "tgt-opt" },
+      h("input", { type: "radio", name: "mp-tgt-scope", value: v, checked: draft.scope === v, onchange: () => { draft.scope = v; paint(); } }),
+      h("span", {}, label)));
+
+  setGuardHook({ isDirty: dirty, save });
+  const card = (title, sub, ...body) => h("section", { class: "card lc-card" }, h("p", { class: "eyebrow" }, title), sub ? h("p", { class: "lc-sub" }, sub) : null, ...body);
+  put(main,
+    h("p", { class: "sub lc-lead" }, "Your model handle and monthly target, in one place."),
+    card("Model profile", "Link your Stripchat model username and studio. The same check as before runs when you verify.", profForm),
+    card("Monthly target", "How many tokens you want to earn. This is the figure on the Home card.",
+      h("label", { class: "tgt-lab", for: "mp-tgt" }, "Target (tokens)"), tokenIn,
+      h("div", { class: "tgt-opts", role: "radiogroup", "aria-label": "Apply target to" }, opts), hint),
+    card("Working days this month", `How many days you will work in ${monthLabel}. From 1 to ${daysInMonth}.`,
+      h("label", { class: "tgt-lab", for: "mp-days" }, "Working days"), daysIn),
+    card("Daily target", "When this is on, Home shows a Daily Target pill. The figure is your monthly target divided by working days, rounded up to a whole token.",
+      h("div", { class: "lc-switch" }, h("span", {}, "Daily target"), sw), live),
     msg, saveBtn);
   paint();
 }
