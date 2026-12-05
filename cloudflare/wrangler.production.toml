@@ -65,6 +65,9 @@ AUTH_MODE = "supabase"
 #   RESEND_API_KEY       Resend sending-only key for admin mail from noreply@lovcamx.online (email-change confirmation,
 #                        forgot password, security notices, bot-error and new video-call alerts). Optional: without it
 #                        no email is sent and email change falls back to Supabase's own flow.
+#   VAPID_PRIVATE_KEY    Web Push signing key (base64url P-256 scalar; src/push.js). Generated once; never committed.
+#                        VAPID_PUBLIC_KEY and VAPID_SUBJECT (mailto:noreply@lovcamx.online) are plain variables set on the
+#                        Worker (Cloudflare dashboard / API), not in this file. Without all three, no push is sent.
 
 # Smart Placement (free): runs the Worker near its database (Supabase, Mumbai) instead of near each visitor.
 [placement]
