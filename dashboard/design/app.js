@@ -458,7 +458,7 @@ const ICONS = {
   download: "M12 4v12M8 12l4 4 4-4M4 20h16",
   // Lucide chevron-left (back button) and radio (Live Cam Setup), ISC License, inlined, no CDN.
   chevl: "m15 18-6-6 6-6",
-  // Lucide info (Video calls section help), ISC License, inlined, no CDN.
+  // Lucide info (section help), ISC License, inlined, no CDN.
   info: [
     ["circle", { cx: "12", cy: "12", r: "10" }],
     ["path", { d: "M12 16v-4" }],
@@ -2952,9 +2952,11 @@ async function pageMedia(main) {
     document.querySelector(".title-actions")?.replaceChildren(h("button", { type: "button", class: "circle", "aria-label": "Upload", onclick: () => {
       uploadsOpen = true; uploadsChip.classList.add("on"); uploadsChip.setAttribute("aria-pressed", "true"); drop.hidden = false; input.click();
     } }, icon("upload")));
+    const storageInfo = infoControl("Storage", "Private storage (Cloudflare R2): only signed-in admins can see these files.");
     put(main,
       h("div", { class: "media-page media-phone" },
-        h("p", { class: "sub" }, "Private storage (Cloudflare R2): only signed-in admins can see these files."),
+        infoHeading("h2", "Storage", storageInfo),
+        storageInfo.panel,
         storageBox,
         h("form", { class: "search-row", onsubmit: (e) => { e.preventDefault(); go({ q: search.value.trim() }); } },
           h("span", { class: "search-ico", "aria-hidden": "true" }, icon("search")),
@@ -2988,8 +2990,9 @@ async function pageMedia(main) {
 }
 
 
-// ---------- Video calls: info icons and the bookings table ----------
-// Long helper copy stays the same; it is hidden until the ⓘ button is tapped.
+// ---------- Shared info icons (Media, Video calls, and other screens) ----------
+// Long helper copy stays hidden until the ⓘ button is tapped. The glass panel
+// opens under the heading and closes on a second tap, a tap outside, or Escape.
 let openInfo = null;
 let infoSeq = 0;
 function closeInfo() {
