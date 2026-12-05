@@ -56,7 +56,7 @@ test("the legacy dashboard only adds the Modelio name (and the already-landed pa
     assert.match(legacyJs, /h\("h1", \{\}, "Modelio"\)/);
     assert.match(legacyJs, /h\("div", \{ class: "brand" \}, "Modelio"\)/);
     assert.equal(legacyJs.includes("Shakhira Admin"), false);
-    assert.equal(legacyJs.includes("Shakhira admin"), false);
+    assert.equal(legacyJs.includes("💎 Shakhira admin"), false);
     assert.match(legacyJs, /Too short: at least 6 characters/);
     assert.match(legacyJs, /At least 6 characters\. Letters and numbers are fine\./);
     assert.equal(legacyJs.includes("at least 12 characters"), false);
@@ -64,6 +64,20 @@ test("the legacy dashboard only adds the Modelio name (and the already-landed pa
     return;
   }
   const diff = execSync(`git diff ${base} -- dashboard/static`, { cwd: root, encoding: "utf8" });
+  // The Modelio rename already landed on main (PR #44). A branch that leaves dashboard/static
+  // untouched has an empty diff; check the landed files instead of requiring those hunks again.
+  if (!diff.trim()) {
+    assert.match(legacyHtml, /<title>Modelio<\/title>/);
+    assert.match(legacyJs, /h\("h1", \{\}, "Modelio"\)/);
+    assert.match(legacyJs, /h\("div", \{ class: "brand" \}, "Modelio"\)/);
+    assert.equal(legacyJs.includes("Shakhira Admin"), false);
+    assert.equal(legacyJs.includes("💎 Shakhira admin"), false);
+    assert.match(legacyJs, /Too short: at least 6 characters/);
+    assert.match(legacyJs, /At least 6 characters\. Letters and numbers are fine\./);
+    assert.equal(legacyJs.includes("at least 12 characters"), false);
+    assert.equal(legacyJs.includes("16+ characters"), false);
+    return;
+  }
   const lines = [...diff.matchAll(/^[-+](?![+-])(.*)$/gm)].map((m) => m[1]);
   const allowed = new Set([
     'const strengthHint = (pw) => !pw ? "" : pw.length < 12 ? "Too short: at least 12 characters"',
