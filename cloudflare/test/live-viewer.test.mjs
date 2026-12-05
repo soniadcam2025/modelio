@@ -66,7 +66,7 @@ test("Home: the top bar is sticky with the date line inside it, and cards open t
 test("viewer: back button, mute starts on, 44px targets, dock clearance, glass pill, reduced motion", () => {
   assert.match(viewer, /class: "circle back-btn", "aria-label": "Back to Home"/);
   assert.match(viewer, /let muted = true/);
-  assert.match(viewer, /icon\(muted \? "volx" : "vol2"\)/);
+  assert.match(viewer, /icon\(volumeIcon\(muted, level\)\)/);
   assert.match(viewer, /history\.pushState\(/);
   assert.match(viewer, /addEventListener\("popstate"/);
   assert.match(viewer, /\/api\/live-models\/model\?username=/);
@@ -75,13 +75,14 @@ test("viewer: back button, mute starts on, 44px targets, dock clearance, glass p
   assert.equal(/innerHTML|document\.write|setAttribute\("style"/.test(viewer), false);
   assert.match(app, /volx: \[/);
   assert.match(app, /vol2: \[/);
+  assert.match(app, /vol1: \[/);
   assert.match(css, /\.vw-card\{[^}]*border-radius:22px/);
   assert.match(css, /\.vw-card\{[^}]*margin:10px var\(--ph-pad-r\) var\(--vw-clear\)/);
   assert.match(css, /--vw-clear:calc\(64px \+ var\(--ph-tabbar-bottom\)/);
   assert.match(css, /\.vw\{position:fixed;inset:0;z-index:34;/, "below the dock (z-index 35)");
   assert.match(css, /\.vw-mute\{[^}]*width:48px;height:48px/);
   assert.match(css, /\.vw-next\{[^}]*min-height:48px/);
-  assert.match(css, /\.vw-pill,\.vw-mute,\.vw-next\{[^}]*backdrop-filter:blur\(12px\)/);
+  assert.match(css, /\.vw-pill,\.vw-mute,\.vw-vol,\.vw-next\{[^}]*backdrop-filter:blur\(12px\)/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\.vw-pulse\{animation:none\}/);
   assert.equal(/\.vw[^{]*\{[^}]*#[0-9a-f]{3,6}\b/i.test(css), false, "no hex colours in the viewer styles");
 });
@@ -90,4 +91,59 @@ test("offline models never show an image in the viewer", () => {
   const off = viewer.slice(viewer.indexOf("function setOffline"), viewer.indexOf("function schedulePoll"));
   assert.match(off, /snap\.removeAttribute\("src"\)/);
   assert.match(off, /dropFrame\(\)/);
+});
+
+import {
+  DEFAULT_VOLUME, VOLUME_HIDE_MS, VOLUME_KEY, clampVolume, readSavedVolume, reportedVolume, restoreVolume,
+  volumeFromPointer, volumeIcon, volumeModeFrom, writeSavedVolume,
+} from "../../dashboard/design/liveviewer.js";
+
+test("volume helpers: clamp, icon, restore, pointer, reported level and mute-only detection", () => {
+  assert.equal(clampVolume(37.4), 37);
+  assert.equal(clampVolume(-4), 0);
+  assert.equal(clampVolume(140), 100);
+  assert.equal(clampVolume("nope"), DEFAULT_VOLUME);
+  assert.equal(restoreVolume(0), DEFAULT_VOLUME);
+  assert.equal(restoreVolume(25), 25);
+  assert.equal(volumeIcon(true, 80), "volx");
+  assert.equal(volumeIcon(false, 0), "volx");
+  assert.equal(volumeIcon(false, 20), "vol1");
+  assert.equal(volumeIcon(false, 50), "vol2");
+  const store = { data: {}, getItem(k) { return k in this.data ? this.data[k] : null; }, setItem(k, v) { this.data[k] = String(v); } };
+  assert.equal(readSavedVolume(store), DEFAULT_VOLUME);
+  assert.equal(writeSavedVolume(64, store), 64);
+  assert.equal(store.data[VOLUME_KEY], "64");
+  assert.equal(readSavedVolume(store), 64);
+  writeSavedVolume(0, store);
+  assert.equal(readSavedVolume(store), 64, "a mute does not forget the last audible level");
+  const rect = { bottom: 200, height: 100, top: 100 };
+  assert.equal(volumeFromPointer(100, rect), 100, "top is loud");
+  assert.equal(volumeFromPointer(200, rect), 0, "bottom is silent");
+  assert.equal(volumeFromPointer(150, rect), 50);
+  assert.equal(volumeFromPointer(198, rect), 0, "a fat finger near the bottom mutes");
+  assert.equal(volumeFromPointer(102, rect), 100, "a fat finger near the top is full");
+  assert.equal(reportedVolume({ volume: 0.4 }), 40);
+  assert.equal(reportedVolume({ volume: 40 }), 40);
+  assert.equal(reportedVolume({}), null);
+  assert.equal(volumeModeFrom(40, 0.42), "set");
+  assert.equal(volumeModeFrom(40, 1), "mute-only", "iOS-style: volume stays at 1");
+  assert.equal(volumeModeFrom(100, 1), null, "100 vs 1 is not enough to tell");
+  assert.ok(VOLUME_HIDE_MS >= 2000);
+});
+
+test("the speaker reveals a liquid-glass volume slider; mute still toggles; icons follow the level", () => {
+  assert.match(app, /vol1: \[/);
+  assert.match(viewer, /function onSpeaker\(/);
+  assert.match(viewer, /showVol\(\);\s*toggleSound\(\)/);
+  assert.match(viewer, /class: "vw-vol"/);
+  assert.match(viewer, /role: "slider"/);
+  assert.match(viewer, /post\("setVolume", \{ payload: \{ volume: v \/ 100 \} \}\)/);
+  assert.match(viewer, /VOLUME_HIDE_MS/);
+  assert.match(viewer, /writeSavedVolume/);
+  assert.match(viewer, /volumeMode === "unknown"/);
+  assert.match(viewer, /cross-origin iframe/);
+  assert.equal(/new AudioContext|createMediaElementSource|createGain\(/.test(viewer), false, "the stream is cross-origin, so Web Audio cannot reach it");
+  assert.match(css, /\.vw-vol\{width:48px;/);
+  assert.match(css, /\.vw-vol-track\{[^}]*width:48px;height:132px/);
+  assert.match(css, /\.vw-pill,\.vw-mute,\.vw-vol,\.vw-next\{[^}]*backdrop-filter:blur\(12px\)/);
 });

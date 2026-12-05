@@ -437,11 +437,15 @@ const ICONS = {
   download: "M12 4v12M8 12l4 4 4-4M4 20h16",
   // Lucide chevron-left (back button) and radio (Live Cam Setup), ISC License, inlined, no CDN.
   chevl: "m15 18-6-6 6-6",
-  // Lucide volume-x and volume-2 (live viewer sound button), ISC License, inlined, no CDN.
+  // Lucide volume-x, volume-1 and volume-2 (live viewer sound button and volume bar), ISC License, inlined, no CDN.
   volx: [
     ["path", { d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" }],
     ["line", { x1: "22", x2: "16", y1: "9", y2: "15" }],
     ["line", { x1: "16", x2: "22", y1: "9", y2: "15" }],
+  ],
+  vol1: [
+    ["path", { d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" }],
+    ["path", { d: "M16 9a5 5 0 0 1 0 6" }],
   ],
   vol2: [
     ["path", { d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" }],
