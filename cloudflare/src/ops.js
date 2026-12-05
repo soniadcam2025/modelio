@@ -32,7 +32,28 @@ export const DEFAULT_PAID_MEDIA = { default_stars: 50, folder: "", times_utc: []
 export class OpsError extends Error {}
 
 const MEDIA_KINDS = ["photo", "video", "animation", "paid_media"];
+// Telegram has_spoiler is valid on photo, video and animation (not paid media, polls or text).
+const SPOILER_KINDS = ["photo", "video", "animation"];
 const URL_PREFIXES = ["https://"];
+
+// Polls store a string array in options_json. Photo/video/GIF posts store {"has_spoiler":true} there
+// when "Blur as spoiler" is on — an existing JSON column, no schema change.
+export function parseContentOptions(optionsJson) {
+  try {
+    const v = JSON.parse(optionsJson || "[]");
+    return Array.isArray(v) ? v : [];
+  } catch { return []; }
+}
+export function contentHasSpoiler(item) {
+  if (!item) return false;
+  if (item.has_spoiler === true || item.has_spoiler === 1 || item.has_spoiler === "1" || item.has_spoiler === "true") return true;
+  if (item.has_spoiler === false || item.has_spoiler === 0 || item.has_spoiler === "0" || item.has_spoiler === "false") return false;
+  const raw = item.options_json !== undefined && item.options_json !== null ? item.options_json : item.options;
+  try {
+    const v = typeof raw === "string" ? JSON.parse(raw || "[]") : raw;
+    return !!(v && typeof v === "object" && !Array.isArray(v) && v.has_spoiler);
+  } catch { return false; }
+}
 const TG_PREFIXES = ["https://t.me/", "tg://"];
 
 function cleanText(value, limit, name) {
@@ -147,7 +168,7 @@ export function validateContent(data) {
     repeat_json: repeat,
     bot_id: botId,
     hashtags,
-    kind, target, text, media_url: mediaUrl, options_json: JSON.stringify(options), correct_option: correct, explanation,
+    kind, target, text, media_url: mediaUrl, options_json: (SPOILER_KINDS.includes(kind) && contentHasSpoiler(data)) ? JSON.stringify({ has_spoiler: true }) : JSON.stringify(options), correct_option: correct, explanation,
     multiple_answers: data.multiple_answers && kind === "poll" ? 1 : 0, close_after_minutes: closeAfter, star_count: stars,
     button_text: buttonText, button_url: buttonUrl,
     use_caption_library: data.use_caption_library && MEDIA_KINDS.includes(kind) && !text ? 1 : 0, scheduled_at: scheduledAt,

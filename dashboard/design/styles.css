@@ -579,8 +579,17 @@ body.composing{overflow:hidden}
 .composer-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;padding:8px 24px 16px}
 .composer-body{flex:1;overflow:auto;padding:8px 24px 20px;display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,380px);gap:20px}
 .composer-main{display:grid;gap:16px;min-width:0}
-.composer-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:14px 24px;border-top:1px solid var(--line)}
-.composer-actions .spacer{flex:1}
+/* Title/back row stays put (the form body is the only scroller). Safe-area padding matches the phone header. */
+.composer-top{flex:none;position:sticky;top:0;z-index:2;padding:calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;background:#100E12}
+.composer-top .title-lead{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.composer-top .title-lead h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer-close,.composer-cancel,.composer-actions button{min-height:44px;min-width:44px;padding:0 14px}
+.composer-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:14px 24px calc(14px + env(safe-area-inset-bottom, 0px));border-top:1px solid var(--line)}
+.composer-actions .spacer{flex:1 1 8px}
+.spoiler-wrap{position:relative;display:inline-block;overflow:hidden;border-radius:12px}
+.spoiler-wrap img,.spoiler-wrap video{filter:blur(16px);transform:scale(1.06)}
+.spoiler-overlay{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.spoiler-overlay span{background:rgba(0,0,0,.55);color:rgb(255,255,255);padding:8px 14px;border-radius:999px;font-weight:700}
 .attach-card{display:grid;grid-template-columns:160px 1fr;gap:12px;padding:10px;border-radius:16px;border:1px solid var(--line)}
 .attach-card.bad{border-color:var(--bad)}
 .attach-card img,.attach-card video,.post-preview img,.post-preview video{width:100%;max-height:220px;object-fit:cover;border-radius:12px;background:#100E12}
@@ -885,10 +894,10 @@ html[data-mode="light"] .shell-phone .tabs button.active,html[data-mode="light"]
 body.composing .tabbar{display:none}
 .drawer,.drawer.composer,.picker-modal{background:var(--ph-bg);color:var(--ph-text)}
 .drawer.composer .composer-top h1,.drawer-head h2{font-family:var(--ph-font);font-weight:700;letter-spacing:-.03em;font-size:22px}
-.drawer.composer .composer-top{padding:10px 12px}
+.drawer.composer .composer-top{padding:calc(10px + env(safe-area-inset-top, 0px)) 12px 10px;background:var(--ph-bg)}
 .drawer.composer .composer-head{padding:4px 12px 8px;gap:8px}
 .drawer.composer .composer-body{padding:4px 12px 12px;gap:8px}
-.drawer.composer .composer-actions{padding:10px 12px}
+.drawer.composer .composer-actions{padding:10px 12px calc(10px + env(safe-area-inset-bottom, 0px))}
 .drawer.composer .card{background:var(--ph-glass);border:0;border-radius:18px;box-shadow:inset 0 0 0 1px var(--ph-edge),var(--ph-drop)}
 .drawer.composer .btn-gold{background:var(--ph-grad);color:var(--ph-accent-ink)}
 html[data-mode="light"] .drawer.composer .btn-gold{color:#fff}

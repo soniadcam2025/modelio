@@ -7,7 +7,7 @@ import { runBackup } from "./backup.js";
 import { botAllows, BotStore, PERMISSIONS } from "./bots.js";
 import { syncLiveBot } from "./live.js";
 import { handleUpdate, verifyUpdate } from "./updates.js";
-import { FEATURES, JOIN_POLICIES, Ops, OpsError, TARGETS } from "./ops.js";
+import { FEATURES, JOIN_POLICIES, Ops, OpsError, TARGETS, parseContentOptions, contentHasSpoiler } from "./ops.js";
 import { queueManualAutoPost, readAutopost, runCycle, sendItem, sendQueuedItem } from "./scheduler.js";
 import { SendOnlyTelegram } from "./telegram.js";
 import { bookingSummary, handleVcHostJoin, handleVcHostJoinById, handleVcJoin, handleVcWebhook, listBookings, loadVcConfig, refundBooking, registerVcWebhook, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, vcClient } from "./videocall.js";
@@ -198,7 +198,7 @@ function slotLabel([h, m]) {
   const hh = Math.floor(total / 60), mm = total % 60;
   return `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, "0")} ${hh < 12 ? "AM" : "PM"} IST`;
 }
-const contentOut = (i) => ({ ...i, options: JSON.parse(i.options_json || "[]"), poll_results: i.poll_results_json ? JSON.parse(i.poll_results_json) : null });
+const contentOut = (i) => ({ ...i, options: parseContentOptions(i.options_json), poll_results: i.poll_results_json ? JSON.parse(i.poll_results_json) : null, has_spoiler: contentHasSpoiler(i) });
 
 async function body(request) {
   try { return (await request.json()) || {}; } catch { return {}; }
