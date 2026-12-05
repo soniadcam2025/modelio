@@ -17,7 +17,7 @@ import { LoginIdError, clearLoginId, lookupLoginUid, readLoginIds, setLoginId } 
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import { fetchMonthlyEarnings, fetchStudioModel, parseSetup, PRESET_STUDIOS, StripchatError, studioKeyConfigured } from "./stripchat.js";
 import { applyTarget, istMonthUtcRange, parseTarget, resolveTarget, TargetError } from "./target.js";
-import { listLiveModels, LiveModelsError } from "./livemodels.js";
+import { featuredModel, listLiveModels, LiveModelsError, readSetup as readLiveCam, saveSetup as saveLiveCam, setupOut as liveCamOut } from "./livemodels.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
 
 const SESSION_COOKIE = "sb_session";
@@ -762,9 +762,22 @@ function routes() {
   });
 
   // Live models for the Model home grid. Public Stripcash Models API, short-cached and paged (10 at a time).
+  // The admin's own Live Cam Setup (count, countries, categories, Show my Card) is applied here, so the cache key follows it.
+  const liveFail = (e) => { if (e instanceof LiveModelsError) return json({ error: e.message, code: e.code }, e.status); throw e; };
   add("GET", "/api/live-models", async (c) => {
-    try { return json(await listLiveModels(c.url)); }
-    catch (e) { if (e instanceof LiveModelsError) return json({ error: e.message, code: e.code }, e.status); throw e; }
+    try { return json(await listLiveModels(c.url, { setup: await readLiveCam(c.ops, c.userId) })); } catch (e) { return liveFail(e); }
+  });
+  add("GET", "/api/live-models/featured", async (c) => {
+    try { return json(await featuredModel({ setup: await readLiveCam(c.ops, c.userId) })); } catch (e) { return liveFail(e); }
+  });
+  // Live Cam Setup, saved per signed-in admin in the existing settings table (key livecam:<userId>); no schema change.
+  add("GET", "/api/live-cam-setup", async (c) => json(liveCamOut(await readLiveCam(c.ops, c.userId))));
+  add("PUT", "/api/live-cam-setup", async (c) => {
+    try {
+      const saved = await saveLiveCam(c.ops, c.userId, await body(c.request), c.ops.now());
+      await c.ops.audit(c.actor, "live_cam_setup", `${saved.count} cards, ${saved.countries.length} countries, ${saved.categories.length} categories${saved.show_card ? ", my card" : ""}`);
+      return json(liveCamOut(saved));
+    } catch (e) { return liveFail(e); }
   });
 
   return r;
