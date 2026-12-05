@@ -3,6 +3,7 @@
 
 import { createLiveViewer } from "./liveviewer.js";
 import { splitVcBookings, vcBookingPhase } from "./vcbookings.js";
+import { CONTENT_STATUS_LABELS, CONTENT_STATUS_ORDER, contentCounts, filterContentItems, sortContentItems } from "./contentview.js";
 
 const state = { csrf: null, user: null, badges: {}, caps: null, menu: false, vcOnline: false, workerOk: false, workerKnown: false, page: "overview", clockTimer: null };
 const targetName = (t, short = false) => t === "vip" ? (short ? "VIP" : "VIP channel") : t === "group" ? (short ? "Group" : "Free group") : t === "public" ? (short ? "Public" : "Public channel") : String(t || "").replace("chat:", "");
@@ -15,7 +16,7 @@ const IST_OFFSET_MS = 330 * 60 * 1000;
 function styleControl(tag, attrs) {
   if (tag !== "button") return attrs;
   const cls = String(attrs.class || "");
-  if (cls.includes("nav-") || cls.includes("circle") || cls.includes("vw-") || cls.includes("chip-btn") || cls.includes("seg-btn") || cls.includes("type-chip") || cls.includes("folder-chip") || cls.includes("info-btn") || /(^|\s)(btn|link|switch|scrim|menu-btn|caret|sw)(\s|$)/.test(cls)) return attrs;
+  if (cls.includes("nav-") || cls.includes("circle") || cls.includes("vw-") || cls.includes("chip-btn") || cls.includes("seg-btn") || cls.includes("type-chip") || cls.includes("folder-chip") || cls.includes("info-btn") || cls.includes("status-chip") || cls.includes("posts-sort") || /(^|\s)(btn|link|switch|scrim|menu-btn|caret|sw)(\s|$)/.test(cls)) return attrs;
   const extra = cls.split(/\s+/).filter((c) => c && c !== "primary" && c !== "danger" && c !== "small").join(" ");
   const kind = /(^|\s)primary(\s|$)/.test(cls) ? "btn btn-gold" : /(^|\s)danger(\s|$)/.test(cls) ? "btn btn-danger" : "btn";
   return { ...attrs, class: (kind + (extra ? " " + extra : "")).trim() };
@@ -1805,25 +1806,78 @@ function telegramCard() {
 
 const kpi = (label, value, sub) => h("div", { class: "card kpi" }, h("div", { class: "eyebrow" }, label), h("div", { class: "v" }, value), sub ? h("div", { class: "d" }, sub) : null);
 
+// Remembers search, type/channel filters and the sort between redraws (status stays in the hash).
+let contentView = { q: "", kind: "", channel: "", sort: "when", dir: "desc" };
+
 async function pageContent(main) {
   const filter = new URLSearchParams(location.hash.split("?")[1] || "").get("status") || "";
-  const [items, captions] = await Promise.all([api("/api/content" + (filter ? `?status=${filter}` : "")), api("/api/captions")]);
-  const tabs = h("div", { class: "tabs", role: "tablist" }, ["", "scheduled", "draft", "posted", "simulated", "failed", "uncertain"].map((st) =>
-    h("button", { class: st === filter ? "active" : "", role: "tab", "aria-selected": String(st === filter),
-      onclick: () => (location.hash = st ? `#content?status=${st}` : "#content") }, st ? st[0].toUpperCase() + st.slice(1) : "All")));
-  put(main, 
+  const [items, captions] = await Promise.all([api("/api/content"), api("/api/captions")]);
+  const counts = contentCounts(items);
+  const kinds = [...new Set(items.map((i) => i.kind).filter(Boolean))].sort();
+  const channelOrder = ["public", "group", "vip"];
+  const channels = [...new Set(items.map((i) => i.target).filter(Boolean))].sort((a, b) => {
+    const ia = channelOrder.indexOf(a), ib = channelOrder.indexOf(b);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || String(a).localeCompare(String(b));
+  });
+  const chips = h("div", { class: "chip-scroll-wrap" },
+    h("div", { class: "chip-scroll", role: "tablist", "aria-label": "Post status" }, CONTENT_STATUS_ORDER.map((st) => {
+      const n = st ? (counts[st] || 0) : counts.all;
+      const label = CONTENT_STATUS_LABELS[st] || st;
+      return h("button", { type: "button", class: "status-chip" + (st === filter ? " on" : ""), role: "tab", "aria-selected": String(st === filter),
+        onclick: () => (location.hash = st ? `#content?status=${st}` : "#content") },
+        label, h("span", { class: "status-chip-n" }, String(n)));
+    })));
+  const search = h("input", { type: "search", class: "posts-search", placeholder: "Search content", value: contentView.q, "aria-label": "Search content",
+    oninput: () => { contentView.q = search.value; draw(); } });
+  const kindSel = h("select", { class: "posts-filter", "aria-label": "Type", onchange: () => { contentView.kind = kindSel.value; draw(); } },
+    h("option", { value: "", selected: !contentView.kind }, "All types"),
+    kinds.map((k) => h("option", { value: k, selected: contentView.kind === k }, KIND_LABEL[k] || k)));
+  const chSel = h("select", { class: "posts-filter", "aria-label": "Channel", onchange: () => { contentView.channel = chSel.value; draw(); } },
+    h("option", { value: "", selected: !contentView.channel }, "All channels"),
+    channels.map((t) => h("option", { value: t, selected: contentView.channel === t }, targetName(t))));
+  const tableSlot = h("div", { class: "posts-slot" });
+  const columns = [
+    { key: "when", label: "When", render: (i) => when(i.posted_at || i.scheduled_at) },
+    { key: "type", label: "Type", render: (i) => h("span", {}, KIND_LABEL[i.kind] || i.kind, i.repeat_json ? " 🔁" : "", Number(i.protect_content) ? " 🔒" : "") },
+    { key: "channel", label: "Channel", render: (i) => targetName(i.target, true) },
+    { key: "content", label: "Content", clip: true, render: (i) => {
+      const text = i.text || (i.use_caption_library ? "(caption from library)" : "—");
+      return h("span", { class: "posts-clip", title: text }, text);
+    } },
+    { key: "status", label: "Status", render: (i) => h("div", { class: "posts-status" }, chip(i.status), i.last_error ? h("div", { class: "small muted posts-err" }, i.last_error) : null) },
+    { key: "actions", label: "Actions", sort: false, render: (i) => rowActions(i) },
+  ];
+  function draw() {
+    const rows = sortContentItems(filterContentItems(items, { status: filter, q: contentView.q, kind: contentView.kind, channel: contentView.channel }), contentView.sort, contentView.dir);
+    put(tableSlot, postsTable(columns, rows, { sort: contentView.sort, dir: contentView.dir, onSort: (key) => {
+      if (contentView.sort === key) contentView.dir = contentView.dir === "asc" ? "desc" : "asc";
+      else { contentView.sort = key; contentView.dir = key === "when" ? "desc" : "asc"; }
+      draw();
+    }, empty: items.length ? "No posts match these filters." : "No posts yet. Create one with New post." }));
+  }
+  draw();
+  put(main,
     head("Scheduled posts", "Text, media, polls, quizzes, VIP promotions and paid media for both channels", h("button", { class: "primary", onclick: () => editor() }, "New post")),
-    h("section", { class: "card" }, tabs, table([
-      { label: "When", render: (i) => when(i.posted_at || i.scheduled_at) },
-      { label: "Type", render: (i) => h("span", {}, KIND_LABEL[i.kind], i.repeat_json ? " 🔁" : "", Number(i.protect_content) ? " 🔒" : "") },
-      { label: "Channel", render: (i) => targetName(i.target, true) },
-      { label: "Content", render: (i) => h("div", { class: "clip" }, i.text || (i.use_caption_library ? "(caption from library)" : "—")) },
-      { label: "Status", render: (i) => h("div", {}, chip(i.status), i.last_error ? h("div", { class: "small muted" }, i.last_error) : null) },
-      { label: "", render: (i) => rowActions(i) },
-    ], items, { empty: "No posts yet. Create one with New post." })),
+    h("section", { class: "card posts-card" }, chips, h("div", { class: "posts-tools" }, search, kindSel, chSel), tableSlot),
     h("section", { class: "card", style: null }, h("h2", {}, "Caption library"),
       h("p", { class: "muted small" }, "Media posts set to “use caption library” take the least-used active caption, so captions rotate evenly."),
       captionEditor(captions)));
+}
+
+function postsTable(columns, rows, { sort, dir, onSort, empty = "No posts yet. Create one with New post." } = {}) {
+  if (!rows.length) return h("p", { class: "empty" }, empty);
+  return h("div", { class: "posts-wrap" }, h("table", { class: "posts-tbl" },
+    h("thead", {}, h("tr", {}, columns.map((c) => {
+      const sortable = c.sort !== false && c.key;
+      const active = sortable && sort === c.key;
+      const cls = [c.num ? "num" : "", c.clip ? "clip" : "", sortable ? "posts-th-sort" : "", c.key === "when" ? "posts-sticky" : ""].filter(Boolean).join(" ");
+      return h("th", { class: cls || undefined, "aria-sort": sortable ? (active ? (dir === "asc" ? "ascending" : "descending") : "none") : undefined },
+        sortable ? h("button", { type: "button", class: "posts-sort" + (active ? " on" : ""), onclick: () => onSort(c.key) },
+          c.label, active ? (dir === "asc" ? " \u2191" : " \u2193") : "") : (c.label || ""));
+    }))),
+    h("tbody", {}, rows.map((r) => h("tr", {},
+      columns.map((c) => h("td", { class: [c.num ? "num" : "", c.clip ? "clip" : "", c.key === "when" ? "posts-sticky" : "", c.key === "actions" ? "posts-actions" : ""].filter(Boolean).join(" ") || undefined },
+        c.render ? c.render(r) : (r[c.key] ?? "—"))))))));
 }
 
 function rowActions(i) {
