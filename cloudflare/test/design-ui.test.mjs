@@ -265,13 +265,14 @@ test("phone theme tokens sit under the 820px layout and the Claude desktop shell
   assert.match(designJs, /class: "app sk"/);
 });
 
-test("the strict CSP is unchanged", () => {
+test("the CSP allows https images for live-model snapshots and stays otherwise strict", () => {
   assert.equal(
     SECURITY_HEADERS["Content-Security-Policy"],
-    "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; " +
+    "default-src 'self'; img-src 'self' blob: data: https:; media-src 'self' blob:; style-src 'self'; " +
       "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   );
   assert.equal(SECURITY_HEADERS["Content-Security-Policy"].includes("unsafe-inline"), false);
+  assert.match(SECURITY_HEADERS["Content-Security-Policy"], /img-src 'self' blob: data: https:;/);
 });
 
 test("video-call join and host pages are not replaced on either host", async () => {
