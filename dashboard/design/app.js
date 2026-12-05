@@ -301,8 +301,7 @@ function syncThemeControls() {
 function ambients() {
   return h("div", { class: "amb", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"));
 }
-// Phone bottom bar: exactly these four, in this order. The `name` is a key in ICONS below —
-// that map is the one place to swap these outlines for Lucide icons later (no CDN).
+// Phone bottom bar: exactly these four, in this order. The `name` is a key in ICONS below.
 // Other pages stay reachable from the header Menu pill (and the More page itself).
 const PHONE_TABS = [
   ["overview", "Overview", "overview"],
@@ -364,20 +363,38 @@ const NAV_ICON = {
   subscribers: "subscribers", joins: "join", moderation: "moderation", automation: "automations", videocalls: "videocalls",
   settings: "features", bots: "bots", analytics: "analytics", account: "admin", security: "security", activity: "activity",
 };
-// Stroke-path icon map (viewBox 0 0 24 24). Phone-bar icons use: overview (grid), create (plus in a square),
-// videocalls (camera), media (gallery). Replace a path here to switch that icon to a Lucide outline later.
+// Stroke-path icon map (viewBox 0 0 24 24). Phone-bar keys use official Lucide outlines (ISC License,
+// Copyright (c) 2026 Lucide Icons and Contributors; https://github.com/lucide-icons/lucide), inlined
+// here with no CDN: overview = house-heart, create = lens (Boss wrote "lense"; Lucide has no "lense"
+// icon, but an exact `lens` exists — used instead of lens-convex / lens-concave / aperture / focus),
+// videocalls = video, media = cloud-upload. Those four are arrays of SVG children so multi-path
+// Lucide shapes (and video's <rect>) stay faithful. Other keys stay single path strings.
 const ICONS = {
-  overview: "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
-  create: "M4 4h16v16H4zM12 8v8M8 12h8",
+  overview: [
+    ["path", { d: "M8.62 13.8A2.25 2.25 0 1 1 12 10.836a2.25 2.25 0 1 1 3.38 2.966l-2.626 2.856a.998.998 0 0 1-1.507 0z" }],
+    ["path", { d: "M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }],
+  ],
+  create: [
+    ["path", { d: "M15.725 7.296h.01" }],
+    ["path", { d: "M6 12a6 6 0 0 1 6-6" }],
+    ["circle", { cx: "12", cy: "12", r: "10" }],
+  ],
   scheduled: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2",
   calendar: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5",
-  media: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01",
+  media: [
+    ["path", { d: "M12 13v8" }],
+    ["path", { d: "M5 16.75A7 7 0 1 1 15.71 9h1.79a4.5 4.5 0 0 1 1.5 8.742" }],
+    ["path", { d: "m9 16 3-3 3 3" }],
+  ],
   paid: "M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6l-5.4 2.9 1.2-6-4.5-4.2 6.1-.7z",
   subscribers: "M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z",
   join: "M9 11a4 4 0 1 0 0-8a4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M19 8v6M16 11h6",
   moderation: "M12 3l8 3v6c0 5-3.5 8-8 9c-4.5-1-8-4-8-9V6zM9 12l2 2 4-4",
   automations: "M13 2L4 14h7l-1 8 9-12h-7z",
-  videocalls: "M3 7h12v10H3zM15 10l6-3v10l-6-3",
+  videocalls: [
+    ["path", { d: "m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" }],
+    ["rect", { x: "2", y: "6", width: "14", height: "12", rx: "2" }],
+  ],
   features: "M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4",
   bots: "M5 8h14v11H5zM12 4v4M9 13h.01M15 13h.01M9 16h6",
   analytics: "M4 20V10M10 20V4M16 20v-7M22 20H2",
@@ -405,8 +422,9 @@ const ICONS = {
   finger: "M12 11v3a8 8 0 0 1-1.5 4.6M8.5 8.6A4 4 0 0 1 16 11v1M17.8 16a13 13 0 0 0 .2-2M5 15.5A10 10 0 0 0 6 11a6 6 0 0 1 9.5-4.9M14 21c.6-1.1 1-2.3 1.2-3.5",
   download: "M12 4v12M8 12l4 4 4-4M4 20h16",
 };
+const LUCIDE_TAB_ICONS = new Set(["overview", "create", "videocalls", "media"]);
 function icon(name) {
-  const svg = s("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+  const svg = s("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": LUCIDE_TAB_ICONS.has(name) ? "2" : "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
   if (name === "more") {
     for (const cx of [6, 12, 18]) svg.append(s("circle", { cx: String(cx), cy: "12", r: "1.6", fill: "currentColor", stroke: "none" }));
     return svg;
@@ -416,7 +434,12 @@ function icon(name) {
     svg.append(s("path", { d: "M12 3.5a8.5 8.5 0 0 0 0 17z", fill: "currentColor" }));
     return svg;
   }
-  svg.append(s("path", { d: ICONS[name] || "" }));
+  const def = ICONS[name];
+  if (Array.isArray(def)) {
+    for (const [tag, attrs] of def) svg.append(s(tag, attrs));
+    return svg;
+  }
+  svg.append(s("path", { d: def || "" }));
   return svg;
 }
 

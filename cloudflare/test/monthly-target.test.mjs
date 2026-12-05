@@ -127,8 +127,18 @@ test("bottom bar: icons only (labels kept as aria-label), four tabs, floating in
   assert.match(bar, /border-radius:20px/);
   assert.match(bar, /grid-template-columns:repeat\(4,1fr\)/);
   assert.match(bar, /backdrop-filter:blur\(/);
-  assert.match(css, /\.tabbar a\.t svg\{width:26px;height:26px\}/);
+  assert.match(css, /\.tabbar a\.t svg\{width:30px;height:30px\}/);
   assert.match(css, /\.tabbar a\.t\.on::before\{[^}]*width:44px;height:44px;[^}]*border-radius:12px;[^}]*rgba\(166,124,24/);
+  // Lucide ISC outlines inlined in ICONS (no CDN). create uses official `lens` (Boss wrote "lense").
+  assert.match(appJs, /LUCIDE_TAB_ICONS = new Set\(\["overview", "create", "videocalls", "media"\]\)/);
+  assert.match(appJs, /"stroke-width": LUCIDE_TAB_ICONS\.has\(name\) \? "2" : "1\.8"/);
+  assert.match(appJs, /viewBox: "0 0 24 24", fill: "none", stroke: "currentColor"/);
+  assert.match(appJs, /M8\.62 13\.8A2\.25 2\.25 0 1 1 12 10\.836/); // house-heart
+  assert.match(appJs, /M15\.725 7\.296h\.01/); // lens
+  assert.match(appJs, /m16 13 5\.223 3\.482/); // video
+  assert.match(appJs, /x: "2", y: "6", width: "14", height: "12", rx: "2"/); // video rect
+  assert.match(appJs, /M5 16\.75A7 7 0 1 1 15\.71 9/); // cloud-upload
+  assert.equal(/unpkg\.com|cdn\.jsdelivr\.net|lucide\.dev\/dist/.test(appJs), false, "no Lucide CDN");
   assert.match(css, /\.tabbar\{left:calc\(18px \+ env\(safe-area-inset-left, 0px\)\);right:calc\(18px \+ env\(safe-area-inset-right, 0px\)\)\}/);
   assert.match(css, /\.phone-scroll\{padding-bottom:calc\(94px \+ var\(--ph-tabbar-bottom\)\)\}/);
   assert.match(css, /html\[data-standalone="0"\] \.tabbar\{bottom:calc\(var\(--ph-tabbar-bottom\) \+ 56px\)\}/);
