@@ -45,6 +45,18 @@ test("workers.dev and any other host serve the legacy dashboard unchanged", asyn
   }
 });
 
+function assertLegacyModelioLanded() {
+  assert.match(legacyHtml, /<title>Modelio<\/title>/);
+  assert.equal(legacyHtml.includes("<title>Shakhira Admin</title>"), false);
+  assert.match(legacyJs, /h\("h1", \{\}, "Modelio"\)/);
+  assert.match(legacyJs, /h\("div", \{ class: "brand" \}, "Modelio"\)/);
+  assert.equal(legacyJs.includes('h("h1", {}, "💎 Shakhira admin")'), false);
+  assert.match(legacyJs, /Too short: at least 6 characters/);
+  assert.match(legacyJs, /At least 6 characters\. Letters and numbers are fine\./);
+  assert.equal(legacyJs.includes("at least 12 characters"), false);
+  assert.equal(legacyJs.includes("16+ characters"), false);
+}
+
 test("the legacy dashboard only adds the Modelio name (and the already-landed password hint)", () => {
   const root = new URL("../..", import.meta.url);
   // A pull-request checkout is often one commit deep, so main is not a local revision.
@@ -52,18 +64,17 @@ test("the legacy dashboard only adds the Modelio name (and the already-landed pa
     try { execSync(`git rev-parse --verify ${ref}`, { cwd: root, stdio: "ignore" }); return true; } catch { return false; }
   });
   if (!base) {
-    assert.match(legacyHtml, /<title>Modelio<\/title>/);
-    assert.match(legacyJs, /h\("h1", \{\}, "Modelio"\)/);
-    assert.match(legacyJs, /h\("div", \{ class: "brand" \}, "Modelio"\)/);
-    assert.equal(legacyJs.includes("Shakhira Admin"), false);
-    assert.equal(legacyJs.includes("Shakhira admin"), false);
-    assert.match(legacyJs, /Too short: at least 6 characters/);
-    assert.match(legacyJs, /At least 6 characters\. Letters and numbers are fine\./);
-    assert.equal(legacyJs.includes("at least 12 characters"), false);
-    assert.equal(legacyJs.includes("16+ characters"), false);
+    assertLegacyModelioLanded();
     return;
   }
   const diff = execSync(`git diff ${base} -- dashboard/static`, { cwd: root, encoding: "utf8" });
+  // The Modelio rename already landed on main. A branch that leaves dashboard/static
+  // alone has an empty diff, so check the files instead of requiring those lines again.
+  // Bot names and the file comment still say Shakhira; only the old title and headings are gone.
+  if (!diff.trim()) {
+    assertLegacyModelioLanded();
+    return;
+  }
   const lines = [...diff.matchAll(/^[-+](?![+-])(.*)$/gm)].map((m) => m[1]);
   const allowed = new Set([
     'const strengthHint = (pw) => !pw ? "" : pw.length < 12 ? "Too short: at least 12 characters"',

@@ -21,9 +21,7 @@ function styleControl(tag, attrs) {
 // Modelio app mark: the heart + corset symbol cut from the supplied logo. The image is the rounded tile itself.
 // Decorative (alt ""): the name "Modelio" is always written beside it, so it is never read or drawn twice.
 const LOGO_SYMBOL = "/static/design/icons/modelio-symbol.png";
-const LOGO_PX = { side: 42, home: 40 };
-// Sign-in hero: Boss's full logo (symbol + gold "Modelio" wordmark + tagline), a 512px export of the 1254px master.
-const LOGO_FULL = "/static/design/icons/modelio-logo-login.png";
+const LOGO_PX = { side: 42, lg: 64, home: 40 };
 function logoTile(kind) {
   const n = LOGO_PX[kind] || 42;
   return h("img", { class: "logo-tile " + kind, src: LOGO_SYMBOL, alt: "", width: n, height: n, decoding: "async", draggable: "false" });
@@ -703,8 +701,8 @@ function renderOnboarding(error, opts = {}) {
 function loginFrame(err, form, sub) {
   const phone = isPhone();
   const hero = h("div", { class: "login-hero" },
-    h("img", { class: "login-logo", src: LOGO_FULL, alt: "Modelio", width: 200, height: 200, decoding: "async", draggable: "false" }),
-    h("h1", { class: "ph-sr" }, "Modelio"),
+    logoTile("lg"),
+    h("h1", { class: "disp disp-xl" }, "Modelio"),
     h("p", { class: "faint sm" }, sub || (phone ? "Sign in here with your existing Stripchat email id" : "Control panel for your channel, group, VIP and bots.")));
   const note = h("p", { class: "faint xs center" }, "Times are shown in India time (IST). Sessions last 12 hours.");
   const foot = h("p", { class: "login-foot" }, "Developed by Zarp Studio");
