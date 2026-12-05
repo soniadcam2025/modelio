@@ -704,6 +704,11 @@ body{
 .shell-phone .pv{padding:2px 12px 4px;gap:8px}
 .large{font:700 22px/1.15 var(--ph-font);letter-spacing:-.02em;margin:8px 0 0;color:var(--ph-text)}
 .titlebar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.title-lead{display:flex;align-items:center;gap:10px;min-width:0}
+.title-lead .large{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.back-btn{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.back-btn:active{transform:scale(.94)}
+.back-btn svg{width:22px;height:22px}
 .title-actions{display:flex;align-items:center;flex:none}
 .circle{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;padding:0;margin-top:0;flex:none;color:var(--ph-text);background:var(--ph-glass);border:0;box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1px 1px var(--ph-glass-hi);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%)}
 .circle svg{width:20px;height:20px}
@@ -1065,7 +1070,32 @@ html[data-standalone="0"] .toasts{bottom:calc(82px + var(--ph-tabbar-bottom) + 5
 .lm-load{width:100%;margin-top:4px;justify-content:center}
 .lm-empty,.lm-err{margin:4px 2px 0;font:600 13px/1.35 var(--ph-font);color:var(--ph-text2)}
 .lm-err{color:var(--ph-bad)}
+.lm-featbox{display:block}
+.lm-featbox[hidden]{display:none}
+.lm-card.lm-feat{display:block;width:100%;height:220px;aspect-ratio:auto}
+.lm-feat .lm-name{font-size:16px}
+.lm-feat .lm-meta{font-size:11px}
+.lm-off{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:0 14px;border-radius:16px;background:var(--ph-glass);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1px 1px var(--ph-glass-hi),var(--ph-drop);backdrop-filter:blur(30px) saturate(190%);-webkit-backdrop-filter:blur(30px) saturate(190%)}
+.lm-off .lm-name{color:var(--ph-text);flex:1;min-width:0}
+.lm-off-tag{flex:none;height:22px;padding:0 10px;border-radius:11px;background:var(--ph-field);box-shadow:inset 0 0 0 1px var(--ph-edge);color:var(--ph-text2);font:700 11px/22px var(--ph-font)}
 .lm-skel{pointer-events:none}
 .lm-card.lm-skel .lm-img{animation:shimmer 1.3s linear infinite;background:linear-gradient(90deg,rgba(255,248,240,.04) 0,rgba(255,248,240,.11) 40%,rgba(255,248,240,.04) 80%);background-size:800px 100%}
 }
 @media (prefers-reduced-motion:reduce){.lm-card.lm-skel .lm-img{animation:none}}
+
+/* Live Cam Setup page and the unsaved-changes dialog. Outside the phone block: both also appear on the desktop shell,
+   so every token has a plain fallback. */
+.lc-card{display:flex;flex-direction:column;gap:8px}
+.lc-sub{margin:0;font:500 12.5px/1.35 var(--ph-font, inherit);color:var(--ph-text2, rgba(255,255,255,.68))}
+.lc-chips{display:flex;flex-wrap:wrap;gap:6px}
+.lc-chip{min-height:36px;padding:0 12px;border:0;border-radius:999px;background:var(--ph-field, rgba(0,0,0,.28));box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.13));color:var(--ph-text, inherit);font:600 13px/1 var(--ph-font, inherit);cursor:pointer}
+.lc-chip[aria-pressed="true"],.lc-chip.on{background:var(--ph-grad, rgba(255,107,158,.35));color:var(--ph-accent-ink, inherit);box-shadow:inset 0 1px 1px var(--ph-glass-hi, rgba(255,255,255,.3))}
+.lc-any{font:600 13px/36px var(--ph-font, inherit);color:var(--ph-text2, rgba(255,255,255,.68))}
+.lc-switch{display:flex;align-items:center;justify-content:space-between;gap:10px;font:600 15px/1.2 var(--ph-font, inherit)}
+.guard-bg{position:fixed;inset:0;z-index:90;display:grid;place-items:center;padding:24px;background:rgba(0,0,0,.45);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.guard-modal{width:min(100%,340px);padding:20px 18px 16px;border-radius:26px;background:var(--ph-bar, rgba(34,28,32,.86));color:var(--ph-text, rgb(255,247,250));backdrop-filter:blur(30px) saturate(190%);-webkit-backdrop-filter:blur(30px) saturate(190%);box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.13)),inset 0 1px 1px var(--ph-glass-hi, rgba(255,255,255,.2)),0 24px 48px -16px rgba(0,0,0,.8)}
+.guard-h{margin:0 0 6px;font:700 18px/1.2 var(--ph-font, inherit);letter-spacing:-.01em;text-align:center}
+.guard-p{margin:0 0 14px;font:500 13.5px/1.4 var(--ph-font, inherit);color:var(--ph-text2, rgba(255,255,255,.68));text-align:center}
+.guard-actions{display:flex;flex-direction:column;gap:8px}
+.guard-actions .btn{width:100%;min-height:44px;justify-content:center;border-radius:16px}
+.guard-discard{color:var(--ph-bad, rgb(255,122,122))}

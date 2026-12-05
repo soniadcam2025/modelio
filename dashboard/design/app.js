@@ -235,6 +235,7 @@ const PAGES = [
   ["videocalls", "Video calls", pageVideoCalls],
   ["settings", "Features & settings", pageSettings],
   ["bots", "Bots & channels", pageBots],
+  ["livecam", "Live Cam Setup", pageLiveCam],
   ["analytics", "Analytics", pageAnalytics],
   ["security", "Security & backups", pageSecurity],
   ["account", "Admin account", pageAccount],
@@ -250,6 +251,7 @@ const NAV = [
   { group: "audience", label: "VIP audience", children: ["subscribers", "joins", "moderation"] },
   { group: "automation", label: "Automation", children: ["automation", "videocalls", "settings", "bots"] },
   { id: "analytics" },
+  { id: "livecam" },
   { group: "system", label: "System", children: ["account", "security", "activity"] },
 ];
 const NAV_LABEL = {};
@@ -345,6 +347,7 @@ function phoneMenuBody() {
     ["Publishing", ["tg-create", "content", "calendar", "media", "tg-paid"]],
     ["VIP audience", ["subscribers", "joins", "moderation"]],
     ["Automation", ["automation", "videocalls", "settings", "bots"]],
+    ["Live cam", ["livecam"]],
     ["System", ["account", "security", "activity"]],
   ];
   const blocks = [appearanceCard()];
@@ -361,7 +364,7 @@ function phoneMenuBody() {
 const NAV_ICON = {
   overview: "overview", "tg-create": "create", content: "scheduled", calendar: "calendar", media: "media", "tg-paid": "paid",
   subscribers: "subscribers", joins: "join", moderation: "moderation", automation: "automations", videocalls: "videocalls",
-  settings: "features", bots: "bots", analytics: "analytics", account: "admin", security: "security", activity: "activity",
+  settings: "features", bots: "bots", livecam: "livecam", analytics: "analytics", account: "admin", security: "security", activity: "activity",
 };
 // Stroke-path icon map (viewBox 0 0 24 24). Phone-bar keys use official Lucide outlines (ISC License,
 // Copyright (c) 2026 Lucide Icons and Contributors; https://github.com/lucide-icons/lucide), inlined
@@ -421,6 +424,15 @@ const ICONS = {
   bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0",
   finger: "M12 11v3a8 8 0 0 1-1.5 4.6M8.5 8.6A4 4 0 0 1 16 11v1M17.8 16a13 13 0 0 0 .2-2M5 15.5A10 10 0 0 0 6 11a6 6 0 0 1 9.5-4.9M14 21c.6-1.1 1-2.3 1.2-3.5",
   download: "M12 4v12M8 12l4 4 4-4M4 20h16",
+  // Lucide chevron-left (back button) and radio (Live Cam Setup), ISC License, inlined, no CDN.
+  chevl: "m15 18-6-6 6-6",
+  livecam: [
+    ["path", { d: "M4.9 19.1C1 15.2 1 8.8 4.9 4.9" }],
+    ["path", { d: "M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5" }],
+    ["circle", { cx: "12", cy: "12", r: "2" }],
+    ["path", { d: "M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5" }],
+    ["path", { d: "M19.1 4.9C23 8.8 23 15.1 19.1 19" }],
+  ],
 };
 const LUCIDE_TAB_ICONS = new Set(["overview", "create", "videocalls", "media"]);
 function icon(name) {
@@ -572,6 +584,7 @@ function toggleMenu() {
 }
 
 async function renderLogin(message, notice) {
+  state.guard = null;
   if (state.authMode === undefined) {
     try { const hl = await api("/api/health"); state.authMode = hl.auth || "password"; state.passwordReset = !!hl.password_reset; } catch { state.authMode = "password"; }
   }
@@ -809,7 +822,7 @@ function renderShell(active) {
       h("div", { class: "phone-scroll" },
         h("header", { class: "phone-top" },
           active === "overview" ? homeHeader() : h("div", { class: "titlebar" },
-            h("h1", { class: "large" }, title),
+            h("div", { class: "title-lead" }, backButton(), h("h1", { class: "large" }, title)),
             h("div", { class: "title-actions" }))),
         main),
       phoneTabbar(active)));
@@ -828,8 +841,117 @@ function renderShell(active) {
   return main;
 }
 
+// ---------- back button, history and the unsaved-changes guard ----------
+// navIdx is this view's position in the app's own history (stored in history.state.idx), so Back goes to the previous
+// in-app view, or Home when there is none. The guard asks before leaving a page with unsaved edits: through the Back
+// button, any #link (bottom bar, Menu), the browser's or phone's own Back, and closing the tab.
+// Pages with their own Save register { isDirty, save } with setGuardHook(). Every other page is covered generically:
+// a field the user edited inside a <form> that has a submit button (or marked data-guard) counts as unsaved until that
+// form is submitted. Generic forms have no save hook, so the prompt there is Discard / Keep editing.
+let navIdx = -1;
+let guardSkip = 0;
+function trackNav() {
+  const st = history.state;
+  if (st && typeof st.idx === "number") navIdx = st.idx;
+  else {
+    navIdx = navIdx < 0 ? 0 : navIdx + 1;
+    try { history.replaceState({ ...(st && typeof st === "object" ? st : {}), idx: navIdx }, ""); } catch { /* ignore */ }
+  }
+}
+const fieldValue = (el) => (el.type === "checkbox" || el.type === "radio" ? String(el.checked) : el.value);
+const guardField = (el) => {
+  if (!el || !el.matches?.("input, select, textarea") || el.type === "hidden" || el.type === "file" || el.type === "button" || el.type === "submit") return false;
+  if (el.hasAttribute("data-guard")) return true;
+  const f = el.closest("form");
+  return !!f && !f.hasAttribute("data-noguard") && !!f.querySelector('button[type="submit"], input[type="submit"]');
+};
+function armGuard(main) {
+  const g = { root: main, fields: new Map(), page: null };
+  const note = (e) => { const el = e.target; if (guardField(el) && !g.fields.has(el)) g.fields.set(el, fieldValue(el)); };
+  main.addEventListener("focusin", note, true);
+  main.addEventListener("pointerdown", note, true);
+  main.addEventListener("submit", (e) => {
+    const form = e.target;
+    setTimeout(() => { for (const el of [...g.fields.keys()]) if (form.contains(el)) g.fields.delete(el); }, 600);
+  }, true);
+  state.guard = g;
+  return g;
+}
+function setGuardHook(hook) { if (state.guard) state.guard.page = hook; }
+function guardDirty(g = state.guard) {
+  if (!g) return false;
+  if (g.page) { try { return !!g.page.isDirty(); } catch { return false; } }
+  for (const [el, v] of g.fields) if (el.isConnected && fieldValue(el) !== v) return true;
+  return false;
+}
+function leaveModal(g) {
+  return new Promise((resolve) => {
+    if (document.querySelector(".guard-bg")) return resolve("cancel");
+    const canSave = !!(g.page && g.page.save);
+    const prev = document.activeElement;
+    const done = (v) => { bg.remove(); document.removeEventListener("keydown", onKey, true); try { prev?.focus?.(); } catch { /* ignore */ } resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); done("cancel"); } };
+    const save = canSave ? h("button", { type: "button", class: "btn btn-gold", onclick: async () => {
+      save.disabled = true; save.textContent = "Saving…";
+      let ok = false;
+      try { ok = (await g.page.save()) !== false; } catch { ok = false; }
+      done(ok ? "save" : "cancel");
+    } }, "Save") : null;
+    const keep = h("button", { type: "button", class: "btn guard-keep", onclick: () => done("cancel") }, canSave ? "Cancel" : "Keep editing");
+    const discard = h("button", { type: "button", class: "btn guard-discard", onclick: () => done("discard") }, "Discard");
+    const bg = h("div", { class: "guard-bg", onclick: (e) => { if (e.target === bg) done("cancel"); } },
+      h("div", { class: "guard-modal", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "guard-h", "aria-describedby": "guard-p" },
+        h("h2", { id: "guard-h", class: "guard-h" }, "Unsaved changes"),
+        h("p", { id: "guard-p", class: "guard-p" }, canSave ? "Save your changes before you leave, or discard them." : "If you leave now, your changes on this page are lost."),
+        h("div", { class: "guard-actions" }, save, discard, keep)));
+    document.body.append(bg);
+    document.addEventListener("keydown", onKey, true);
+    (save || keep).focus();
+  });
+}
+// Runs `proceed` straight away when nothing is unsaved; otherwise asks first.
+async function guardCheck(proceed) {
+  const g = state.guard;
+  if (!g || !guardDirty(g)) { proceed(); return; }
+  const choice = await leaveModal(g);
+  if (choice === "cancel") return;
+  state.guard = null;
+  proceed();
+}
+function goBack() { guardCheck(() => { if (navIdx > 0) history.back(); else location.hash = "#overview"; }); }
+function backButton() {
+  return h("button", { type: "button", class: "circle back-btn", "aria-label": "Back", onclick: goBack }, icon("chevl"));
+}
+// Browser or phone Back/Forward and typed links: go back to the page first, then ask.
+function onHashChange() {
+  if (guardSkip > 0) { guardSkip--; return; }
+  const g = state.guard;
+  if (g && guardDirty(g)) {
+    const idx = history.state && typeof history.state.idx === "number" ? history.state.idx : null;
+    const delta = idx === null ? 1 : idx - navIdx;
+    const target = location.hash;
+    if (delta !== 0) { guardSkip = 1; setTimeout(() => { guardSkip = 0; }, 400); history.go(-delta); }
+    guardCheck(() => { if (idx === null || delta === 0) location.hash = target; else history.go(delta); });
+    return;
+  }
+  route();
+}
+document.addEventListener("click", (e) => {
+  if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest?.('a[href^="#"]');
+  const g = state.guard;
+  if (!a || !g || !guardDirty(g)) return;
+  const href = a.getAttribute("href");
+  if (href === location.hash) return;
+  e.preventDefault();
+  guardCheck(() => { location.hash = href; });
+}, true);
+window.addEventListener("beforeunload", (e) => { if (guardDirty()) { e.preventDefault(); e.returnValue = ""; } });
+
 async function route() {
   state.menu = false;
+  trackNav();
+  state.guard = null; // pages that need a leave check register one again (see armGuard / setGuardHook)
   if (/^#reset=/.test(location.hash || "")) return renderLogin();
   if (!state.user) {
     try { const me = await api("/api/me"); state.user = me.user; state.csrf = me.csrf; state.caps = me.capabilities || []; state.automation = me.automation; markOnboarded(); } catch { return renderLogin(); }
@@ -845,6 +967,7 @@ async function route() {
   if (id === "menu") {
     if (!isPhone()) { location.hash = "#overview"; return; }
     const main = renderShell("menu");
+    armGuard(main);
     const phoneSlot = h("div", { class: "pwa-slot" });
     put(main, h("p", { class: "sub" }, "Everything in Modelio, one tap away."), phoneMenuBody(), phoneSlot);
     loadPhoneExtras().then((m) => m?.renderSettings(phoneSlot));
@@ -854,6 +977,7 @@ async function route() {
   }
   const page = PAGES.find((p) => p[0] === id) || PAGES[0];
   const main = renderShell(page[0]);
+  armGuard(main);
   main.append(h("p", { class: "muted" }, "Loading…"));
   try { await page[2](main); refreshNavMeta(); } catch (e) { put(main, h("div", { class: "banner bad" }, e.message)); }
 }
@@ -1008,7 +1132,7 @@ function countryMark(code) {
   return c || null;
 }
 
-function liveModelCard(m) {
+function liveModelCard(m, extra = "") {
   const meta = [];
   const place = countryMark(m.country);
   if (place) meta.push(h("span", { class: "lm-meta-item" }, place));
@@ -1019,7 +1143,7 @@ function liveModelCard(m) {
     ? h("img", { class: "lm-img", src: m.imageUrl, alt: "", loading: "lazy", referrerpolicy: "no-referrer",
       onerror: (e) => { e.target.hidden = true; } })
     : h("div", { class: "lm-img lm-img-empty", "aria-hidden": "true" });
-  return h("a", { class: "lm-card", href: m.roomUrl, target: "_blank", rel: "noopener noreferrer", "aria-label": `${m.username}, live` },
+  return h("a", { class: "lm-card" + (extra ? " " + extra : ""), href: m.roomUrl, target: "_blank", rel: "noopener noreferrer", "aria-label": `${m.username}, live` },
     img,
     h("span", { class: "lm-live" }, h("i", { class: "lm-dot", "aria-hidden": "true" }), "LIVE"),
     m.isNew ? h("span", { class: "lm-new" }, "NEW") : null,
@@ -1028,14 +1152,27 @@ function liveModelCard(m) {
       meta.length ? h("span", { class: "lm-meta" }, ...meta) : null));
 }
 
-// Two-up live model cards below At a glance. Persistent element, so a stats refresh does not refetch.
+// "Show my Card": one model above the grid. Online (public) = full-width 220px card with image and extras; anything else
+// is a compact text row (Stripcash rules: no images for offline models).
+function featuredCard(f) {
+  if (f.state === "online" && f.model) return liveModelCard(f.model, "lm-feat");
+  const label = f.state === "private" ? "In a private show" : f.state === "not_found" ? "Not found" : "Offline";
+  return h("div", { class: "lm-off", role: "group", "aria-label": `${f.username}, ${label}` },
+    h("span", { class: "lm-name" }, f.username),
+    h("span", { class: "lm-off-tag" }, label));
+}
+
+// Live models below At a glance: the admin's Live Cam Setup decides the count, countries and categories on the Worker
+// (/api/live-models), and "Show my Card" adds one model above the grid (/api/live-models/featured).
+// Persistent element, so a stats refresh does not refetch.
 function liveModelsSection() {
+  const featBox = h("div", { class: "lm-featbox", hidden: true });
   const grid = h("div", { class: "lm-grid" });
   const moreWrap = h("div", { class: "lm-more" });
   const errBox = h("p", { class: "lm-err", role: "alert", hidden: true });
   const section = h("section", { class: "lm", "aria-labelledby": "lm-h" },
-    h("h2", { class: "home-sec", id: "lm-h" }, "Live models"), grid, errBox, moreWrap);
-  let offset = 0, hasMore = false, busy = false, items = [];
+    h("h2", { class: "home-sec", id: "lm-h" }, "Live models"), featBox, grid, errBox, moreWrap);
+  let offset = 0, hasMore = false, busy = false, items = [], size = 10;
 
   const skeletons = (n) => Array.from({ length: n }, () =>
     h("div", { class: "lm-card lm-skel", "aria-hidden": "true" }, h("div", { class: "lm-img skel" })));
@@ -1051,6 +1188,18 @@ function liveModelsSection() {
       : null);
   };
 
+  async function loadFeatured() {
+    featBox.hidden = false;
+    put(featBox, h("div", { class: "lm-card lm-feat lm-skel", "aria-hidden": "true" }, h("div", { class: "lm-img skel" })));
+    try {
+      const f = await api("/api/live-models/featured");
+      if (!f || !f.enabled) { featBox.hidden = true; put(featBox); return; }
+      put(featBox, featuredCard(f));
+    } catch (e) {
+      put(featBox, h("p", { class: "lm-err" }, "Couldn't load your card. ", h("button", { type: "button", class: "model-change", onclick: loadFeatured }, "Retry")));
+    }
+  }
+
   async function load({ reset = false } = {}) {
     if (busy) return;
     busy = true;
@@ -1058,19 +1207,19 @@ function liveModelsSection() {
     put(errBox);
     if (reset || !items.length) {
       if (reset) { offset = 0; items = []; }
-      put(grid, skeletons(10));
+      put(grid, skeletons(size));
       grid.setAttribute("aria-busy", "true");
     }
     paintMore();
     try {
-      const data = await api(`/api/live-models?offset=${offset}&limit=10`);
+      const data = await api(`/api/live-models?offset=${offset}`);
       const page = Array.isArray(data.models) ? data.models : [];
       items = reset || offset === 0 ? page : items.concat(page);
       offset = items.length;
       hasMore = !!data.hasMore;
       grid.removeAttribute("aria-busy");
       if (!items.length) put(grid, h("p", { class: "lm-empty" }, "No live models right now."));
-      else put(grid, items.map(liveModelCard));
+      else put(grid, items.map((m) => liveModelCard(m)));
     } catch (e) {
       grid.removeAttribute("aria-busy");
       if (!items.length) put(grid);
@@ -1081,7 +1230,12 @@ function liveModelsSection() {
     }
   }
 
-  load({ reset: true });
+  // The setup (card count, Show my Card) is read first so the skeletons match; if that read fails the defaults are used.
+  api("/api/live-cam-setup").catch(() => null).then((cfg) => {
+    if (cfg && [10, 20, 30].includes(cfg.count)) size = cfg.count;
+    if (cfg && cfg.show_card) loadFeatured();
+    load({ reset: true });
+  });
   return { el: section };
 }
 
@@ -1939,7 +2093,7 @@ const themeQuery = matchMedia("(prefers-color-scheme: dark)");
 themeQuery.addEventListener("change", () => { if (document.documentElement.dataset.theme === "system") applyTheme("system"); });
 const phoneQuery = matchMedia(PHONE_QUERY);
 phoneQuery.addEventListener("change", () => { if (isPhone()) loadPhoneExtras().then((m) => m?.start({ lockNow: false })); if (state.user) route(); else renderLogin(); });
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", onHashChange);
 
 // Phone-only extras live in pwa.js so the desktop shell loads nothing new. If it fails to load, the app still works.
 let phoneExtras = null;
@@ -2775,6 +2929,99 @@ function passwordInput(label, autocomplete) {
 const strengthHint = (pw) => !pw ? "" : pw.length < 6 ? "Too short: at least 6 characters"
   : (/^(.)\1+$/.test(pw) || /^(password|qwerty|123456)/i.test(pw)) ? "This password is too easy to guess" : "Letters and numbers are fine";
 
+// ---------- Live Cam Setup (Menu → Live cam) ----------
+// Saved per signed-in admin on the Worker (GET/PUT /api/live-cam-setup, settings key livecam:<userId>, no schema change).
+// The Worker applies it to /api/live-models: 10/20/30 cards per fetch and per Load more, country (modelsCountry), categories
+// (tag=girls/<slug>,… any of them), and Show my Card (one model above the grid, looked up by username).
+const regionName = (() => {
+  try { const dn = new Intl.DisplayNames(["en"], { type: "region" }); return (code) => dn.of(code.toUpperCase()) || code.toUpperCase(); }
+  catch { return (code) => code.toUpperCase(); }
+})();
+const flagOf = (code) => String.fromCodePoint(...[...code.toUpperCase()].map((ch) => 127397 + ch.charCodeAt(0)));
+const LIVECAM_NAME_RE = /^[A-Za-z0-9_.-]{2,64}$/;
+
+async function pageLiveCam(main) {
+  const cfg = await api("/api/live-cam-setup");
+  const opts = cfg.options;
+  const pick = (c) => ({ count: c.count, countries: [...c.countries], categories: [...c.categories], show_card: !!c.show_card, card_username: c.card_username || "" });
+  let saved = pick(cfg);
+  let draft = pick(cfg);
+  let busy = false;
+  const norm = (d) => JSON.stringify({ count: d.count, countries: [...d.countries].sort(), categories: [...d.categories].sort(), show_card: !!d.show_card, card_username: String(d.card_username || "").trim().replace(/^@/, "") });
+  const dirty = () => norm(draft) !== norm(saved);
+  const msg = h("p", { class: "help err", role: "alert", "aria-live": "assertive" });
+
+  // 1. Live cards: 10 / 20 / 30
+  const countSeg = h("div", { class: "seg", "data-n": "3", role: "radiogroup", "aria-label": "Live cards" },
+    opts.counts.map((n) => h("button", { type: "button", class: "seg-btn", role: "radio", "data-count": String(n), onclick: () => { draft.count = n; paint(); } }, String(n))));
+
+  // 2. Country (Any, or one or more)
+  const picker = h("select", { class: "inp", "aria-label": "Add a country", onchange: (e) => {
+    const code = e.target.value;
+    if (code && !draft.countries.includes(code) && draft.countries.length < opts.max_countries) draft.countries.push(code);
+    e.target.value = ""; paint();
+  } });
+  const allCountries = [...opts.countries].sort((a, b) => regionName(a).localeCompare(regionName(b)));
+  const chips = h("div", { class: "lc-chips", "aria-label": "Selected countries" });
+
+  // 3. Categories
+  const cats = h("div", { class: "lc-chips", role: "group", "aria-label": "Categories" },
+    opts.categories.map((c) => h("button", { type: "button", class: "lc-chip", "data-cat": c.id, "aria-pressed": "false", onclick: () => {
+      draft.categories = draft.categories.includes(c.id) ? draft.categories.filter((x) => x !== c.id) : [...draft.categories, c.id]; paint();
+    } }, c.label)));
+
+  // 4. Show my Card
+  const sw = h("button", { type: "button", class: "switch", role: "switch", "aria-checked": "false", "aria-label": "Show my Card", onclick: () => { draft.show_card = !draft.show_card; paint(); if (draft.show_card) nameIn.focus(); } });
+  const nameIn = h("input", { class: "inp", type: "text", maxlength: "64", autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false",
+    placeholder: "Your model username", "aria-label": "Model username", value: draft.card_username, oninput: (e) => { draft.card_username = e.target.value; msg.textContent = ""; } });
+
+  const saveBtn = h("button", { type: "button", class: "btn btn-gold w-full", onclick: () => save() }, "Save");
+
+  function paint() {
+    countSeg.querySelectorAll("button").forEach((b) => { const on = Number(b.dataset.count) === draft.count; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
+    put(picker, h("option", { value: "" }, draft.countries.length ? "Add another country…" : "Any country"),
+      allCountries.filter((c) => !draft.countries.includes(c)).map((c) => h("option", { value: c }, `${flagOf(c)}  ${regionName(c)}`)));
+    picker.disabled = draft.countries.length >= opts.max_countries;
+    put(chips, draft.countries.length
+      ? draft.countries.map((c) => h("button", { type: "button", class: "lc-chip on", "aria-label": `Remove ${regionName(c)}`, onclick: () => { draft.countries = draft.countries.filter((x) => x !== c); paint(); } }, `${flagOf(c)} ${regionName(c)}`, " ✕"))
+      : h("span", { class: "lc-any" }, "Any country"));
+    cats.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(draft.categories.includes(b.dataset.cat))));
+    sw.setAttribute("aria-checked", String(draft.show_card));
+    nameIn.disabled = !draft.show_card;
+    saveBtn.disabled = busy;
+    saveBtn.textContent = busy ? "Saving…" : dirty() ? "Save" : "Saved";
+  }
+
+  async function save() {
+    msg.textContent = "";
+    const name = String(draft.card_username || "").trim().replace(/^@/, "");
+    if (draft.show_card && !name) { msg.textContent = "Enter your model username to show your card."; nameIn.disabled = false; nameIn.focus(); return false; }
+    if (draft.show_card && !LIVECAM_NAME_RE.test(name)) { msg.textContent = "That username doesn't look right. Use letters, numbers, dot, dash or underscore."; nameIn.focus(); return false; }
+    busy = true; paint();
+    try {
+      const r = await api("/api/live-cam-setup", { method: "PUT", body: { ...draft, card_username: name } });
+      saved = pick(r); draft = pick(r); nameIn.value = draft.card_username;
+      toast("Live Cam Setup saved");
+      return true;
+    } catch (e) {
+      msg.textContent = e.message; toast(e.message, true);
+      return false;
+    } finally { busy = false; paint(); }
+  }
+
+  setGuardHook({ isDirty: dirty, save });
+  const card = (title, sub, ...body) => h("section", { class: "card lc-card" }, h("p", { class: "eyebrow" }, title), sub ? h("p", { class: "lc-sub" }, sub) : null, ...body);
+  put(main,
+    h("p", { class: "sub" }, "Choose what shows under Live models on Home."),
+    card("Live cards", "How many cards load first, and how many each Load more adds.", countSeg),
+    card("Country", "Show models from these countries. Leave it on Any to show everyone.", picker, chips),
+    card("Category", "Pick as many as you like. Models matching any of them are shown.", cats),
+    card("Show my Card", "Shows your own model first, on its own card above the grid.",
+      h("div", { class: "lc-switch" }, h("span", {}, "Show my Card"), sw), nameIn),
+    msg, saveBtn);
+  paint();
+}
+
 async function pageAccount(main) {
   const a = await api("/api/account");
   // Owner admin only: give people a user ID they can sign in with. The server answers 403 to everyone else (no card then).
@@ -2783,7 +3030,7 @@ async function pageAccount(main) {
     try { users = (await api("/api/admin/users")).users; } catch { return null; }
     const rows = users.map((u) => {
       let on = !!u.login_id_enabled;
-      const id = h("input", { class: "inp", type: "text", maxlength: "64", autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false", placeholder: "User ID", "aria-label": `User ID for ${u.email}`, value: u.login_id || "" });
+      const id = h("input", { class: "inp", type: "text", maxlength: "64", autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false", placeholder: "User ID", "data-guard": true, "aria-label": `User ID for ${u.email}`, value: u.login_id || "" });
       const sw = h("button", { type: "button", class: "switch", role: "switch", "aria-checked": String(on), "aria-label": `Allow sign-in with user ID for ${u.email}` });
       const note = h("div", { class: "help err", role: "alert" });
       const sync = () => { const has = !!id.value.trim(); if (!has) on = false; sw.disabled = !has; sw.setAttribute("aria-checked", String(on)); };
@@ -2793,7 +3040,7 @@ async function pageAccount(main) {
         note.textContent = ""; save.disabled = true;
         try {
           const r = await api(`/api/admin/users/${encodeURIComponent(u.user_id)}/login-id`, { method: "PUT", body: { login_id: id.value.trim(), enabled: on } });
-          id.value = r.login_id || ""; on = !!r.login_id_enabled; sync();
+          id.value = r.login_id || ""; on = !!r.login_id_enabled; sync(); state.guard?.fields.delete(id);
           toast(r.login_id ? "Sign-in ID saved" : "Sign-in ID removed");
         } catch (ex) { note.textContent = ex.message; }
         save.disabled = false;
