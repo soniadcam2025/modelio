@@ -21,7 +21,7 @@ const health = await (await fetch(BASE + "/api/health")).json();
 check("health: staging, simulated automation", health.environment === "staging" && health.automation === "simulated", JSON.stringify(health));
 
 const page = await fetch(BASE + "/");
-check("dashboard page served over HTTPS", page.ok && (await page.text()).includes("Shakhira Admin"));
+check("dashboard page served over HTTPS", page.ok && (await page.text()).includes("<title>Modelio</title>"));
 for (const h of ["content-security-policy", "x-frame-options", "strict-transport-security", "x-content-type-options", "x-robots-tag"])
   check(`security header ${h}`, !!page.headers.get(h), page.headers.get(h) || "missing");
 

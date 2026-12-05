@@ -17,7 +17,9 @@ const swSrc = read("sw.js");
 const css = read("styles.css");
 test("design UI uses the Modelio app name, not Shakhira Admin", () => {
   assert.match(appJs, /"aria-label": "Modelio home"/);
-  assert.match(appJs, /h\("h1", \{ class: "disp disp-xl" \}, "Modelio"\)/);
+  assert.match(appJs, /h\("h1", \{ class: "ph-sr" \}, "Modelio"\)/);
+  assert.match(appJs, /class: "login-logo", src: LOGO_FULL, alt: "Modelio"/);
+  assert.equal(appJs.includes('h("h1", { class: "disp disp-xl" }, "Modelio")'), false, "no second visible Modelio heading beside the full logo");
   assert.match(appJs, /h\("b", \{\}, "MODELIO"\)/);
   assert.equal(appJs.includes("Shakhira Admin"), false);
   assert.equal(pwaJs.includes("Shakhira Admin is locked"), false);
@@ -31,7 +33,8 @@ test("sign-in: phone subtitle is the Stripchat line, desktop line is unchanged",
 });
 
 test("the Modelio logo replaces every letter-S app mark", () => {
-  assert.equal((appJs.match(/logoTile\("(side|lg|home)"\)/g) || []).length, 3, "sidebar, sign-in, phone home header");
+  assert.equal((appJs.match(/logoTile\("(side|lg|home)"\)/g) || []).length, 2, "sidebar and phone home header; sign-in uses the full logo");
+  assert.match(appJs, /LOGO_FULL = "\/static\/design\/icons\/modelio-logo-login\.png"/);
   assert.match(appJs, /LOGO_SYMBOL = "\/static\/design\/icons\/modelio-symbol\.png"/);
   assert.match(pwaJs, /class: "logo-tile lock", src: "\/static\/design\/icons\/modelio-symbol\.png"/);
   for (const src of [appJs, pwaJs]) {
@@ -44,8 +47,14 @@ test("the Modelio logo replaces every letter-S app mark", () => {
   assert.match(swSrc, /icons\/modelio-symbol\.png/);
 });
 
+test("sign-in frames carry the low-opacity Zarp Studio footer, the app shell does not", () => {
+  assert.match(appJs, /h\("p", \{ class: "login-foot" \}, "Developed by Zarp Studio"\)/);
+  assert.equal((appJs.match(/Developed by Zarp Studio/g) || []).length, 1, "only in loginFrame");
+  assert.match(css, /\.login-foot\{[^}]*opacity:\.45/);
+});
+
 test("logo files are bundled, the full-size master is not", () => {
-  for (const key of ["/static/design/icons/modelio-symbol.png", "/static/design/icons/icon-192.png", "/static/design/icons/icon-512.png", "/static/design/icons/icon-maskable-512.png", "/static/design/icons/apple-touch-icon.png", "/static/design/icons/badge-96.png"]) {
+  for (const key of ["/static/design/icons/modelio-symbol.png", "/static/design/icons/modelio-logo-login.png", "/static/design/icons/icon-192.png", "/static/design/icons/icon-512.png", "/static/design/icons/icon-maskable-512.png", "/static/design/icons/apple-touch-icon.png", "/static/design/icons/badge-96.png"]) {
     assert.ok(DESIGN_ASSETS[key], key);
   }
   assert.equal(DESIGN_ASSETS["/static/design/icons/modelio-logo.png"], undefined, "master stays out of the Worker bundle");
@@ -181,7 +190,7 @@ test("the bundle includes the new phone files", () => {
 });
 
 test("onboarding: three screens with Boss's fields, a Sign in link, no auto sign-in, never sends app_metadata", () => {
-  assert.match(appJs, /placeholder: "enter your cam model ID"/);
+  assert.match(appJs, /placeholder: "enter your CAM model email ID"/);
   assert.equal(appJs.includes("Enter the email which you are using for Stripchat"), false);
   assert.match(appJs, /rise \? " ob-rise" : ""/, "Screen 1 only adds the rise-up class on first show");
   assert.match(css, /@keyframes ob-s1-rise\{from\{transform:translateY\(100vh\)\}to\{transform:none\}\}/);

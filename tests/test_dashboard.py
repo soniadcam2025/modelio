@@ -199,7 +199,7 @@ def test_media_library_not_configured(db):
 
 
 def test_static_app_is_served(client):
-    assert "Shakhira Admin" in client.get("/").text
+    assert "<title>Modelio</title>" in client.get("/").text
     assert client.get("/static/app.js").status_code == 200
 
 

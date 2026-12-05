@@ -45,14 +45,18 @@ test("workers.dev and any other host serve the legacy dashboard unchanged", asyn
   }
 });
 
-test("the legacy dashboard differs from main only in the password hint", () => {
+test("the legacy dashboard only adds the Modelio name (and the already-landed password hint)", () => {
   const root = new URL("../..", import.meta.url);
   // A pull-request checkout is often one commit deep, so main is not a local revision.
   const base = ["main", "origin/main"].find((ref) => {
     try { execSync(`git rev-parse --verify ${ref}`, { cwd: root, stdio: "ignore" }); return true; } catch { return false; }
   });
   if (!base) {
-    assert.equal(execSync("git diff -- dashboard/static", { cwd: root, encoding: "utf8" }), "");
+    assert.match(legacyHtml, /<title>Modelio<\/title>/);
+    assert.match(legacyJs, /h\("h1", \{\}, "Modelio"\)/);
+    assert.match(legacyJs, /h\("div", \{ class: "brand" \}, "Modelio"\)/);
+    assert.equal(legacyJs.includes("Shakhira Admin"), false);
+    assert.equal(legacyJs.includes("Shakhira admin"), false);
     assert.match(legacyJs, /Too short: at least 6 characters/);
     assert.match(legacyJs, /At least 6 characters\. Letters and numbers are fine\./);
     assert.equal(legacyJs.includes("at least 12 characters"), false);
@@ -68,11 +72,18 @@ test("the legacy dashboard differs from main only in the password hint", () => {
     '  : (/^(.)\\1+$/.test(pw) || /^(password|qwerty|123456)/i.test(pw)) ? "This password is too easy to guess" : "Letters and numbers are fine";',
     '      h("section", { class: "card" }, h("h2", {}, "Change password"), h("p", { class: "small muted" }, "At least 12 characters mixing letters, numbers and symbols, or 16+ characters. Other sessions are signed out afterwards."), pwForm),',
     '      h("section", { class: "card" }, h("h2", {}, "Change password"), h("p", { class: "small muted" }, "At least 6 characters. Letters and numbers are fine. Other sessions are signed out afterwards."), pwForm),',
+    '    h("div", { class: "card glass" }, h("h1", {}, "💎 Shakhira admin"), h("p", { class: "muted" }, "Sign in to manage the channels."), form)));',
+    '    h("div", { class: "card glass" }, h("h1", {}, "Modelio"), h("p", { class: "muted" }, "Sign in to manage the channels."), form)));',
+    '    h("div", { class: "brand" }, h("span", {}, "💎"), "Shakhira", h("span", { class: "brand-sub" }, "Admin")),',
+    '    h("div", { class: "brand" }, "Modelio"),',
+    '  <title>Shakhira Admin</title>',
+    '  <title>Modelio</title>',
   ]);
-  assert.equal(lines.length, allowed.size);
+  // Password-hint lines may already be on main; branding lines are this change. Every hunk line must be one of these.
   for (const line of lines) assert.equal(allowed.has(line), true, line);
-  assert.equal(diff.includes("index.html"), false);
-  assert.equal(diff.includes("styles.css"), false);
+  assert.ok(lines.some((l) => l.includes("<title>Modelio</title>")));
+  assert.ok(lines.some((l) => l.includes('h("h1", {}, "Modelio")')));
+  assert.equal(/diff --git a\/dashboard\/static\/styles\.css/.test(diff), false, "legacy styles.css stays unchanged");
 });
 
 test("an ASSETS binding still serves the legacy host and does not replace the design host", async () => {
