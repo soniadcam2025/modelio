@@ -104,7 +104,7 @@ test("Supabase Auth login requires an admin flag set by the service key", async 
     const refused = async (body) => {
       const r = await worker.fetch(req("/api/login", { method: "POST", body }), e);
       assert.equal(r.status, 401);
-      assert.deepEqual(await r.json(), { detail: "Incorrect email, user ID or password." });
+      assert.deepEqual(await r.json(), { detail: "Incorrect email, username or password." });
     };
     await refused({ password: PASSWORD });
     await refused({ email: "member@example.com", password: "member-password-1" });

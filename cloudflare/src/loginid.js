@@ -1,9 +1,11 @@
-// Sign-in user IDs: a second way to sign in (besides the email), assigned and switched on by the owner admin.
-// Stored in the existing settings table, no schema change:
-//   loginid:<userId>        {"id":"ABCD","enabled":false,"set_at":<unix>,"set_by":"<owner email>"}  the account's record
-//   loginidx:<lowercase id> <userId>                                                                the reservation AND the lookup index
-// (no underscores in the prefixes: LIKE 'x_y:%' treats "_" as a wildcard). Both are written lazily when the owner
-// assigns an ID, so accounts without one simply have no keys. The functions take `ops` (the Ops class of ops.js).
+// Sign-in user IDs / usernames: a second way to sign in (besides the email). Stored in the existing settings table,
+// no schema change:
+//   loginid:<userId>        {"id":"ABCD","enabled":false,"set_at":<unix>,"set_by":"<actor>"}  the account's record
+//   loginidx:<lowercase id> <userId>                                                          the reservation AND the lookup index
+// (no underscores in the prefixes: LIKE 'x_y:%' treats "_" as a wildcard). Both are written lazily when an ID is
+// assigned, so accounts without one simply have no keys. The owner admin can still assign IDs (2–64 chars); each
+// signed-in admin can also set their own username (3–30 chars) on Account & security. Same keys, same lookup.
+// The functions take `ops` (the Ops class of ops.js).
 
 export const LOGIN_ID_RE = /^[A-Za-z0-9_.-]{2,64}$/; // same alphabet as Stripchat usernames; can never contain "@"
 export const LOGIN_ID_HINT = "Use 2 to 64 letters, numbers, dot, dash or underscore.";
@@ -103,3 +105,45 @@ export async function readLoginIds(ops) {
   }
   return out;
 }
+
+// Self-serve usernames (Account & security): stricter than owner-assigned IDs, and they can never look like an email.
+export const USERNAME_RE = /^[A-Za-z0-9_.-]{3,30}$/;
+export const USERNAME_HINT = "Use 3 to 30 letters, numbers, dot, dash or underscore.";
+export const USERNAME_EMAIL = "Usernames can't be an email address.";
+export const USERNAME_TAKEN = "That username is already used by another account.";
+
+// { id, key } when the typed value is a valid new username, or null.
+export function normalizeUsername(input) {
+  const id = String(input ?? "").trim();
+  if (!id || id.includes("@") || !USERNAME_RE.test(id)) return null;
+  return { id, key: id.toLowerCase() };
+}
+
+// A clear reason the typed value can't be chosen as a new username, or null when it looks valid.
+export function usernameProblem(input) {
+  const id = String(input ?? "").trim();
+  if (id.includes("@")) return USERNAME_EMAIL;
+  if (!id || !USERNAME_RE.test(id)) return USERNAME_HINT;
+  return null;
+}
+
+// Whether this signed-in user may claim the typed name. Their own current username (even if it is an older
+// owner-assigned ID outside the 3–30 rule) counts as available. Stale index rows are treated as free.
+export async function usernameAvailable(ops, input, userId) {
+  const raw = String(input ?? "").trim();
+  const mine = parseRecord(await ops.getSetting(RECORD + userId));
+  if (mine && typeof mine.id === "string" && mine.id && keyOf(mine.id) === raw.toLowerCase()) {
+    return { available: true, username: mine.id };
+  }
+  const problem = usernameProblem(raw);
+  if (problem) return { available: false, reason: problem, username: raw };
+  const n = normalizeUsername(raw);
+  const holder = await ops.getSetting(INDEX + n.key);
+  if (!holder || holder === userId) return { available: true, username: n.id };
+  const rec = parseRecord(await ops.getSetting(RECORD + holder));
+  if (rec && (keyOf(rec.id) === n.key || rec.pend === n.key)) {
+    return { available: false, reason: USERNAME_TAKEN, username: n.id };
+  }
+  return { available: true, username: n.id };
+}
+

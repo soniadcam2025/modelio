@@ -11,11 +11,11 @@ const css = read("../../dashboard/design/styles.css");
 const section = (src, from, to) => { const a = src.indexOf(from); assert.ok(a >= 0, from); const b = src.indexOf(to, a + from.length); return src.slice(a, b < 0 ? undefined : b); };
 const loginSource = () => section(app, "async function renderLogin", "\n}\n");
 
-test("the sign-in field takes an email or a user ID and posts { identifier, password }", () => {
+test("the sign-in field takes an email or a username and posts { identifier, password }", () => {
   const login = loginSource();
   assert.match(login, /id: "em",[^}]*type: "text"/);
-  for (const attr of ['autocomplete: "username"', 'autocapitalize: "none"', 'autocorrect: "off"', 'spellcheck: "false"', 'placeholder: "Email or user ID"']) assert.ok(login.includes(attr), attr);
-  assert.ok(login.includes('h("label", { for: "em" }, "Email or user ID")'));
+  for (const attr of ['autocomplete: "username"', 'autocapitalize: "none"', 'autocorrect: "off"', 'spellcheck: "false"', 'placeholder: "Email or username"']) assert.ok(login.includes(attr), attr);
+  assert.ok(login.includes('h("label", { for: "em" }, "Email or username")'));
   assert.ok(login.includes("{ identifier: email.value, password: pw.value }"));
   assert.ok(!login.includes("{ email: email.value"));
   assert.ok(!login.includes('type: "email"'));
@@ -60,8 +60,8 @@ test("the owner's account page has a Sign-in IDs card, loaded from /api/admin/us
 
 test("the phone lock-screen password fallback uses the same label, type and body", () => {
   const view = section(pwa, "const passwordView", "(email || pw).focus();");
-  assert.ok(view.includes('type: "text"') && view.includes('"aria-label": "Email or user ID"'));
-  assert.ok(view.includes('ui.field("Email or user ID", email)'));
+  assert.ok(view.includes('type: "text"') && view.includes('"aria-label": "Email or username"'));
+  assert.ok(view.includes('ui.field("Email or username", email)'));
   assert.ok(view.includes("{ identifier: email.value, password: pw.value }"));
   assert.ok(!view.includes("Sign-in email") && !view.includes('type: "email"'));
   assert.ok(!pwa.includes("HttpOnly, 12 hours"));
