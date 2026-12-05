@@ -230,7 +230,7 @@ test("phone theme tokens sit under the 820px layout and the Claude desktop shell
   assert.match(phone, /\.large\{font:700 22px/);
   assert.match(phone, /\.shell-phone \.card\{[^}]*border-radius:20px[^}]*padding:12px/);
   assert.match(phone, /\.shell-phone \.pv\{[^}]*12px[^}]*gap:8px/);
-  assert.match(phone, /\.tabbar\{[^}]*height:68px/); // dock-style bar (was 56px)
+  assert.match(phone, /\.tabbar\{[^}]*height:64px/); // inset rounded bar
   assert.match(phone, /\.ph-row\{[^}]*min-height:44px/);
   assert.match(phone, /\.numgrad\{font:700 24px/);
   assert.match(phone, /\.shell-phone \.kpi \.v\{[^}]*font-size:24px/);
@@ -261,7 +261,7 @@ test("phone theme tokens sit under the 820px layout and the Claude desktop shell
   assert.match(designJs, /\["tg-create", "Create", "create"\]/);
   assert.match(designJs, /\["videocalls", "Calls", "videocalls"\]/);
   assert.match(designJs, /\["media", "Media", "media"\]/);
-  assert.match(designJs, /\["menu", "More", "more"\]/);
+  assert.equal(designJs.includes('["menu", "More", "more"]'), false, "More is not a fifth bottom-bar tab");
   assert.match(designJs, /class: "app sk"/);
 });
 

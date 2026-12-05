@@ -54,13 +54,21 @@ lifetime tokens). Code: `istMonthUtcRange` in `cloudflare/src/target.js`, `fetch
 
 ## Fit, safe areas and the bottom bar
 
-- The phone shell is fluid (100% of the viewport, never a fixed 390px frame). `html, body, #app, .shell-phone` are capped
-  with `overflow-x: clip`, the flex chain has `min-width: 0`, and the profile chip truncates with an ellipsis so **Change**,
-  **Menu** and the target **%** always stay on screen. Left and right padding include `env(safe-area-inset-left/right)`.
+- The phone shell is fluid (100% of the viewport, never a fixed 390px frame). `#app` and `.shell-phone` use
+  `overflow-x: clip` (not `html`/`body`, which can make iOS report `env(safe-area-inset-*)` as 0). The flex chain has
+  `min-width: 0`, and the profile chip truncates with an ellipsis so **Change**, **Menu** and the target **%** always stay
+  on screen. Left and right padding include `env(safe-area-inset-left/right)`.
+- The header sits below the phone status bar: `viewport-fit=cover`, `apple-mobile-web-app-status-bar-style` is
+  `black-translucent`, and `.phone-top` padding-top is `12px + env(safe-area-inset-top, 0px)` so the system clock stays
+  visible. The **MODELIO** wordmark keeps its font, size and place, with a looping shimmer (disabled when
+  `prefers-reduced-motion` is set). The **Menu** pill is unchanged.
 - **Model / Telegram** tabs centre their icon and label.
-- `pwa.js` sets `<html data-standalone="1|0">`. Installed (`1`): the glass bottom bar keeps its position above the home
-  indicator. In a browser tab (`0`) the browser's own toolbar is not part of `safe-area-inset-bottom`, so the bar, the
-  scroll padding and the toasts are lifted by 56px.
+- The bottom bar is a floating inset rounded bar (20px corners, not full width) with four icon-only buttons, in order:
+  Overview (grid / home), Create, Video calls, Media. The active button sits in a rounded-square gold tile. Icons come
+  from the `ICONS` map in `app.js` (swap those paths for Lucide later). Everything else, including Appearance, stays
+  reachable from the header **Menu** pill. `pwa.js` sets `<html data-standalone="1|0">`. Installed (`1`): the bar sits
+  above the home indicator (`env(safe-area-inset-bottom)`). In a browser tab (`0`) the browser's own toolbar is not part
+  of that inset, so the bar, the scroll padding and the toasts are lifted by 56px.
 
 The Telegram view runs the existing `pageOverview` (same `/api/overview`, video-call and bookings calls) the first
 time it is opened. The theme button has gone from the Overview header to match the approved design. Theme stays in

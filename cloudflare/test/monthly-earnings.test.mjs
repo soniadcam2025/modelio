@@ -123,7 +123,8 @@ test("frontend: the card shows monthly_earnings (never the lifetime tokens), the
     assert.equal(/STRIPCHAT/i.test(readFileSync(new URL(f, root), "utf8")), false, f);
 
   // fit: capped canvas, safe areas, working ellipsis, centred tabs
-  assert.match(css, /html,body,#app,\.shell-phone\{max-width:100%;overflow-x:clip\}/);
+  assert.match(css, /html,body\{max-width:100%\}/);
+  assert.match(css, /#app,\.shell-phone\{max-width:100%;overflow-x:clip\}/);
   assert.match(css, /\.phone-top,\.shell-phone \.pv\{padding-left:var\(--ph-pad-l\);padding-right:var\(--ph-pad-r\)\}/);
   assert.match(css, /--ph-pad-l:calc\(12px \+ env\(safe-area-inset-left, 0px\)\)/);
   assert.match(css, /\.model-id \.demo-badge\{display:block;[^}]*text-overflow:ellipsis/);
