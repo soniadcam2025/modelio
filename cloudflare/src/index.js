@@ -17,6 +17,7 @@ import { LoginIdError, clearLoginId, lookupLoginUid, readLoginIds, setLoginId } 
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import { fetchMonthlyEarnings, fetchStudioModel, parseSetup, PRESET_STUDIOS, StripchatError, studioKeyConfigured } from "./stripchat.js";
 import { applyTarget, istMonthUtcRange, parseTarget, resolveTarget, TargetError } from "./target.js";
+import { listLiveModels, LiveModelsError } from "./livemodels.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
 
 const SESSION_COOKIE = "sb_session";
@@ -127,7 +128,7 @@ async function cycleAuthorized(request, env, now) {
   return constantTimeEqual(request.headers.get("x-cycle-signature") || "", await hmacHex(env.CYCLE_SECRET, `cycle:${t}`));
 }
 export const SECURITY_HEADERS = {
-  "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; " +
+  "Content-Security-Policy": "default-src 'self'; img-src 'self' blob: data: https:; media-src 'self' blob:; style-src 'self'; " +
     "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
@@ -758,6 +759,12 @@ function routes() {
     await c.ops.setSetting(targetKey(c), JSON.stringify(applyTarget(await readTarget(c), t, now)));
     await c.ops.audit(c.actor, "monthly_target", `${t.scope}: ${t.tokens}`);
     return json(resolveTarget(await readTarget(c), now));
+  });
+
+  // Live models for the Model home grid. Public Stripcash Models API, short-cached and paged (10 at a time).
+  add("GET", "/api/live-models", async (c) => {
+    try { return json(await listLiveModels(c.url)); }
+    catch (e) { if (e instanceof LiveModelsError) return json({ error: e.message, code: e.code }, e.status); throw e; }
   });
 
   return r;

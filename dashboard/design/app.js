@@ -988,7 +988,104 @@ function monthlyTargetCard({ onRetry } = {}) {
 }
 
 // model = { setup, stats, error } (any part may be missing). With no stats every figure is 0 / "—".
-function modelHome(model = {}, { onChange, onRetry, targetEl } = {}) {
+function compactCount(n) {
+  if (!Number.isFinite(n)) return null;
+  const abs = Math.abs(n);
+  if (abs < 1000) return String(n);
+  if (abs < 1e6) {
+    const k = n / 1000;
+    return `${k >= 10 || n % 1000 === 0 ? Math.round(k) : k.toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}m`;
+}
+
+function countryMark(code) {
+  const c = String(code || "").trim();
+  if (/^[A-Za-z]{2}$/.test(c)) {
+    const flag = String.fromCodePoint(...[...c.toUpperCase()].map((ch) => 127397 + ch.charCodeAt(0)));
+    return `${flag} ${c.toUpperCase()}`;
+  }
+  return c || null;
+}
+
+function liveModelCard(m) {
+  const meta = [];
+  const place = countryMark(m.country);
+  if (place) meta.push(h("span", { class: "lm-meta-item" }, place));
+  if (m.age != null) meta.push(h("span", { class: "lm-meta-item" }, String(m.age)));
+  if (m.viewers != null) meta.push(h("span", { class: "lm-meta-item" }, icon("eye"), compactCount(m.viewers)));
+  if (m.favorites != null) meta.push(h("span", { class: "lm-meta-item" }, icon("heart"), compactCount(m.favorites)));
+  const img = m.imageUrl
+    ? h("img", { class: "lm-img", src: m.imageUrl, alt: "", loading: "lazy", referrerpolicy: "no-referrer",
+      onerror: (e) => { e.target.hidden = true; } })
+    : h("div", { class: "lm-img lm-img-empty", "aria-hidden": "true" });
+  return h("a", { class: "lm-card", href: m.roomUrl, target: "_blank", rel: "noopener noreferrer", "aria-label": `${m.username}, live` },
+    img,
+    h("span", { class: "lm-live" }, h("i", { class: "lm-dot", "aria-hidden": "true" }), "LIVE"),
+    m.isNew ? h("span", { class: "lm-new" }, "NEW") : null,
+    h("span", { class: "lm-foot" },
+      h("span", { class: "lm-name" }, m.username),
+      meta.length ? h("span", { class: "lm-meta" }, ...meta) : null));
+}
+
+// Two-up live model cards below At a glance. Persistent element, so a stats refresh does not refetch.
+function liveModelsSection() {
+  const grid = h("div", { class: "lm-grid" });
+  const moreWrap = h("div", { class: "lm-more" });
+  const errBox = h("p", { class: "lm-err", role: "alert", hidden: true });
+  const section = h("section", { class: "lm", "aria-labelledby": "lm-h" },
+    h("h2", { class: "home-sec", id: "lm-h" }, "Live models"), grid, errBox, moreWrap);
+  let offset = 0, hasMore = false, busy = false, items = [];
+
+  const skeletons = (n) => Array.from({ length: n }, () =>
+    h("div", { class: "lm-card lm-skel", "aria-hidden": "true" }, h("div", { class: "lm-img skel" })));
+
+  const showError = (msg) => {
+    errBox.hidden = false;
+    put(errBox, msg, " ", h("button", { type: "button", class: "model-change", onclick: () => load({ reset: !items.length }) }, "Retry"));
+  };
+
+  const paintMore = () => {
+    put(moreWrap, hasMore
+      ? h("button", { type: "button", class: "btn glassy lm-load", disabled: busy, onclick: () => load() }, busy ? "Loading…" : "Load more")
+      : null);
+  };
+
+  async function load({ reset = false } = {}) {
+    if (busy) return;
+    busy = true;
+    errBox.hidden = true;
+    put(errBox);
+    if (reset || !items.length) {
+      if (reset) { offset = 0; items = []; }
+      put(grid, skeletons(10));
+      grid.setAttribute("aria-busy", "true");
+    }
+    paintMore();
+    try {
+      const data = await api(`/api/live-models?offset=${offset}&limit=10`);
+      const page = Array.isArray(data.models) ? data.models : [];
+      items = reset || offset === 0 ? page : items.concat(page);
+      offset = items.length;
+      hasMore = !!data.hasMore;
+      grid.removeAttribute("aria-busy");
+      if (!items.length) put(grid, h("p", { class: "lm-empty" }, "No live models right now."));
+      else put(grid, items.map(liveModelCard));
+    } catch (e) {
+      grid.removeAttribute("aria-busy");
+      if (!items.length) put(grid);
+      showError(e.message || "Couldn't load live models.");
+    } finally {
+      busy = false;
+      paintMore();
+    }
+  }
+
+  load({ reset: true });
+  return { el: section };
+}
+
+function modelHome(model = {}, { onChange, onRetry, targetEl, liveEl } = {}) {
   const { setup, stats, error } = model;
   const st = stats || {};
   const extras = stats ? [st.country, st.language].filter(Boolean).join(" · ") : "";
@@ -1007,6 +1104,7 @@ function modelHome(model = {}, { onChange, onRetry, targetEl } = {}) {
       glanceTile("users", "Friends", stats ? numOrDash(st.friends) : "0"),
       glanceTile("scheduled", "Last active", stats ? lastActiveValue(st.last_activity_at) : DASH),
       glanceTile("calendar", "Member since", stats ? memberSinceValue(st.registered_at) : DASH)),
+    liveEl || liveModelsSection().el,
   ];
 }
 
@@ -1064,7 +1162,8 @@ function modelSetupOverlay({ current, onDone, onCancel }) {
 async function pageHome(main) {
   if (!isPhone()) return pageOverview(main);
   const tcard = monthlyTargetCard({ onRetry: () => loadStats() });
-  const content = h("div", { class: "model-content" }, modelHome({}, { targetEl: tcard.el }));
+  const live = liveModelsSection();
+  const content = h("div", { class: "model-content" }, modelHome({}, { targetEl: tcard.el, liveEl: live.el }));
   let overlay = null;
   const boxes = {
     model: h("div", { class: "home-body model-body", id: "home-model", role: "tabpanel", "aria-labelledby": "home-tab-model" }, content),
@@ -1078,7 +1177,7 @@ async function pageHome(main) {
   let telegramLoaded = false;
   let model = { setup: null, stats: null, error: null };
   const paintModel = () => {
-    put(content, modelHome(model, { onChange: () => openOverlay("form"), onRetry: loadStats, targetEl: tcard.el }));
+    put(content, modelHome(model, { onChange: () => openOverlay("form"), onRetry: loadStats, targetEl: tcard.el, liveEl: live.el }));
     paintGreet();
   };
   function closeOverlay() {
