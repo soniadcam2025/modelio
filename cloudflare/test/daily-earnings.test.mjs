@@ -145,5 +145,17 @@ test("getDailyEarnings: short cache is per admin + day; errors are not cached", 
   await getDailyEarnings(env, null, "u3", null, { now, fetchImpl: boom, studioUsername: "S", modelUsername: "M1" });
   await getDailyEarnings(env, null, "u3", null, { now, fetchImpl: boom, studioUsername: "S", modelUsername: "M1" });
   assert.equal(fails, 2, "errors are not cached, so Retry can try again");
+
+  n = 0;
+  const first = await getDailyEarnings(env, null, "u4", null, opts);
+  assert.equal(first.cached, false);
+  const cached = await getDailyEarnings(env, null, "u4", null, opts);
+  assert.equal(cached.cached, true);
+  const bypass = await getDailyEarnings(env, null, "u4", null, { ...opts, cache: false });
+  assert.equal(bypass.cached, false);
+  assert.equal(n, 2, "cache: false skips the short cache and hits Stripchat again");
+  const after = await getDailyEarnings(env, null, "u4", null, opts);
+  assert.equal(after.cached, true);
+  assert.equal(n, 2, "the bypassed read writes the new figure so the next ordinary call is cached");
   resetDailyEarningsCache();
 });

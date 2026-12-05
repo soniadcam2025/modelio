@@ -189,7 +189,7 @@ test("Model Profile Setup is a Live cam row; both home Change links are gone; Da
   assert.match(appJs, /h\("small", \{\}, "Daily"\)/);
   assert.match(appJs, /\$\{shown\}\/\$\{num\(target\.daily_tokens\)\} tk/);
   assert.match(appJs, /tcard\.setDailyEarnings\(r\.daily_earnings/);
-  assert.match(appJs, /eyebrow\(dailyPill\(\)\)/);
+  assert.match(appJs, /eyebrow\(dailyPill\(fromDaily\)\)/);
   assert.match(appJs, /fillEl\.style\.width = `\$\{fill\}%`/);
   assert.equal(/tgt-daily-fill", style:/.test(appJs), false, "no inline style attribute (CSP style-src self)");
   assert.match(css, /\.tgt-daily-pill\{/);
@@ -197,7 +197,7 @@ test("Model Profile Setup is a Live cam row; both home Change links are gone; Da
   assert.match(css, /linear-gradient\(90deg,rgb\(139,0,0\)/);
   assert.match(css, /rgb\(245,245,10\) 100%/);
   assert.match(css, /@keyframes tgt-daily-move/);
-  assert.match(css, /prefers-reduced-motion:reduce\)\{\.tgt-daily-fill\{animation:none\}/);
+  assert.match(css, /prefers-reduced-motion:reduce\)\{\.tgt-daily-fill\{animation:none/);
   assert.match(css, /\.tgt-hint\{[^}]*text-align:center/);
 });
 
@@ -234,3 +234,21 @@ test("bottom bar: icons only (labels kept as aria-label), four tabs, floating in
   assert.match(css, /html\[data-standalone="0"\] \.phone-scroll\{padding-bottom:calc\(112px \+ var\(--ph-tabbar-bottom\) \+ 56px\)\}/);
   assert.equal(/html\[data-standalone="1"\]/.test(css), false, "standalone keeps the base rule");
 })
+
+test("double-tap or double-click on the Monthly Target card refreshes earnings without zooming the page", () => {
+  const root = new URL("../../", import.meta.url);
+  const appJs = readFileSync(new URL("dashboard/design/app.js", root), "utf8");
+  const css = readFileSync(new URL("dashboard/design/styles.css", root), "utf8");
+  assert.match(appJs, /onRefresh: \(\) => refreshEarnings\(\)/);
+  assert.match(appJs, /api\("\/api\/model-stats\?fresh=1"\)/);
+  assert.match(appJs, /toast\("Updated"\)/);
+  assert.match(appJs, /REFRESH_WAIT = 10_000/);
+  assert.match(appJs, /addEventListener\("dblclick"/);
+  assert.match(appJs, /addEventListener\("touchend"/);
+  assert.match(appJs, /onControl\(e\.target\)/);
+  assert.match(appJs, /tgt-refreshing/);
+  assert.match(css, /\.tgt-card\{[^}]*touch-action:manipulation/);
+  assert.match(css, /@keyframes tgt-num-shimmer/);
+  assert.match(css, /\.shell-phone \.hbar\.tgt-bar>i\{[^}]*transition:width/);
+  assert.match(css, /prefers-reduced-motion:reduce\)\{\.tgt-daily-fill\{animation:none;transition:none/);
+});

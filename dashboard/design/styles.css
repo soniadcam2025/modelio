@@ -951,8 +951,8 @@ html[data-mode="light"] .type-chip.on{background:#fff;color:var(--ph-text)}
 .media-phone .media-grid.list .kind-badge{position:static;background:transparent;color:var(--ph-text2);padding:0}
 
 /* phone home: Model (default) | Telegram. Approved design; tokens only, no new colours. */
-.home-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:4px}
-.home-brand{display:flex;align-items:center;gap:10px;min-height:44px;text-decoration:none}
+.home-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding-top:4px;position:relative;min-height:44px}
+.home-brand{display:flex;align-items:center;gap:10px;min-height:44px;text-decoration:none;position:relative;z-index:1;flex:0 1 auto}
 .home-brand:hover{text-decoration:none}
 .logo-tile.home{box-shadow:0 0 0 1px var(--ph-edge),var(--ph-drop)}
 .logo-tile.lock{box-shadow:0 0 0 1px var(--ph-edge),var(--ph-drop)}
@@ -961,9 +961,12 @@ html[data-mode="light"] .type-chip.on{background:#fff;color:var(--ph-text)}
 @keyframes modelio-shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}
 @media (prefers-reduced-motion:reduce){.home-name b.shimmer{animation:none;background:none;color:var(--ph-accent);-webkit-text-fill-color:var(--ph-accent)}}
 .home-name span{display:block;font:700 10px/1.4 var(--ph-font);letter-spacing:.34em;color:var(--ph-text2)}
-.shell-phone a.chip-btn.menu-pill,.shell-phone a.chip-btn.menu-pill:hover{height:44px;padding:0 14px;color:var(--ph-text)}
+.shell-phone a.chip-btn.menu-pill,.shell-phone a.chip-btn.menu-pill:hover{height:44px;padding:0 12px;color:var(--ph-text);position:relative;z-index:1;flex:0 0 auto}
 .chip-btn.menu-pill svg{width:18px;height:18px;color:var(--ph-text)}
-.home-date{font:700 11px/1.2 var(--ph-font);letter-spacing:.14em;color:var(--ph-text2);margin:6px 2px 0}
+/* Live IST clock: centred between the brand and Menu, two lines, tabular so the seconds don't jump. */
+.home-clock{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-width:0;max-width:calc(100% - 13.25rem);pointer-events:none;z-index:0}
+.home-clock-time{display:block;font:700 clamp(10.5px,3.5vw,13px)/1.15 var(--ph-font);letter-spacing:.02em;color:var(--ph-text);white-space:nowrap;font-variant-numeric:tabular-nums}
+.home-clock-date{display:block;margin-top:1px;font:600 clamp(9px,2.8vw,10.5px)/1.25 var(--ph-font);letter-spacing:.06em;color:var(--ph-text2);white-space:nowrap}
 .shell-phone .home-greet{font:700 22px/1.2 var(--ph-font);letter-spacing:-.02em;color:var(--ph-text);margin:0 2px}
 .home-greet em{font-style:normal;color:var(--ph-accent)}
 .shell-phone .seg.home-seg{grid-template-columns:repeat(2,1fr);margin-top:2px}
@@ -978,7 +981,10 @@ html[data-mode] .shell-phone .seg.home-seg button.on{background:var(--ph-grad);c
 .tgt-of{font:600 14px/1 var(--ph-font);color:var(--ph-text2)}
 .tgt-pct{font:700 16px/1 var(--ph-font);color:var(--ph-text)}
 .shell-phone .hbar.tgt-bar{height:8px;margin-top:10px;border-radius:99px;background:var(--ph-field);box-shadow:inset 0 1px 2px var(--ph-inner)}
-.shell-phone .hbar.tgt-bar>i{border-radius:99px;background:var(--ph-grad)}
+.shell-phone .hbar.tgt-bar>i{border-radius:99px;background:var(--ph-grad);width:0;animation:none;transition:width .7s var(--ease)}
+.tgt-card{touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.tgt-card.tgt-refreshing .tgt-row,.tgt-card.tgt-refreshing .tgt-daily-text,.tgt-card.tgt-refreshing .tgt-rem{animation:tgt-num-shimmer .9s ease-in-out infinite}
+@keyframes tgt-num-shimmer{0%,100%{opacity:.42}50%{opacity:1}}
 .shell-phone .tgt-rem{display:flex;align-items:center;gap:7px;margin:10px 0 0;font:600 13px/1.2 var(--ph-font);color:var(--ph-accent)}
 .tgt-rem svg{width:16px;height:16px}
 .shell-phone .home-sec{font:700 17px/1.2 var(--ph-font);letter-spacing:-.01em;color:var(--ph-text);margin:6px 2px 0}
@@ -1022,11 +1028,11 @@ html[data-mode="light"] .shell-phone button.tgt-set{color:white}
 .tgt-hint{margin:0;font:500 12.5px/1.35 var(--ph-font);color:var(--ph-text2);text-align:center}
 /* Daily target pill: liquid-glass base, red-to-yellow fill (deep red through bright yellow, as rgb) that covers the pill at 100%, text always on top. */
 .tgt-daily-pill{position:relative;isolation:isolate;overflow:hidden;flex:0 1 auto;display:inline-flex;align-items:center;max-width:min(245px,70%);height:35px;padding:0 14px;border-radius:999px;background:linear-gradient(135deg,rgba(255,255,255,.30) 0%,rgba(245,158,11,.12) 40%,rgba(245,158,11,.04) 100%);-webkit-backdrop-filter:blur(12px) saturate(1.8) brightness(1.15) contrast(1.05);backdrop-filter:blur(12px) saturate(1.5) brightness(1.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.45),inset 1.5px 1.5px 0 rgba(255,255,255,.5),inset 0 0 14px rgba(255,255,255,.2),0 0 16px rgba(139,0,0,.28),0 8px 32px rgba(0,0,0,.2)}
-.tgt-daily-fill{position:absolute;inset:0 auto 0 0;width:0;max-width:100%;border-radius:inherit;background:linear-gradient(90deg,rgb(139,0,0) 0%,rgb(196,16,16) 22%,rgb(225,29,72) 42%,rgb(249,115,22) 68%,rgb(245,245,10) 100%);background-size:200% 100%;animation:tgt-daily-move 5s linear infinite;pointer-events:none;z-index:0}
+.tgt-daily-fill{position:absolute;inset:0 auto 0 0;width:0;max-width:100%;border-radius:inherit;background:linear-gradient(90deg,rgb(139,0,0) 0%,rgb(196,16,16) 22%,rgb(225,29,72) 42%,rgb(249,115,22) 68%,rgb(245,245,10) 100%);background-size:200% 100%;animation:tgt-daily-move 5s linear infinite;pointer-events:none;z-index:0;transition:width .7s var(--ease)}
 .tgt-daily-text{position:relative;z-index:1;display:inline-flex;align-items:baseline;gap:4px;color:rgb(255,255,255);font:700 13px/1 var(--ph-font);white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,.55),0 0 8px rgba(0,0,0,.35)}
 .tgt-daily-text small{font:800 11px/1 var(--ph-font)}
 @keyframes tgt-daily-move{0%{background-position:0% 50%}100%{background-position:100% 50%}}
-@media (prefers-reduced-motion:reduce){.tgt-daily-fill{animation:none}}
+@media (prefers-reduced-motion:reduce){.tgt-daily-fill{animation:none;transition:none}.shell-phone .hbar.tgt-bar>i{transition:none}.tgt-card.tgt-refreshing .tgt-row,.tgt-card.tgt-refreshing .tgt-daily-text,.tgt-card.tgt-refreshing .tgt-rem{animation:none;opacity:.7}}
 .tgt-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 
 /* app lock (pwa.js). The overlay hides #app until passed. */
@@ -1131,7 +1137,6 @@ html[data-standalone="0"] .toasts{bottom:calc(82px + var(--ph-tabbar-bottom) + 5
 /* ---------- Home: the top bar stays in view (logo, date and IST time, Menu) ---------- */
 /* Sticky, so the content simply starts below it and nothing hides under it. The padding keeps the status-bar safe area. */
 .phone-top.home-top{position:sticky;top:0;z-index:30;padding-bottom:8px;background:rgba(5,4,6,.92);background:color-mix(in srgb,var(--ph-bg) 90%,transparent);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%)}
-.home-hd .home-date{margin:2px 2px 0}
 
 /* ---------- Full-screen live viewer (tap a live model card) ---------- */
 html{--vw-clear:calc(64px + var(--ph-tabbar-bottom) + 14px)}

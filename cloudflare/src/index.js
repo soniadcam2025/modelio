@@ -736,7 +736,7 @@ function routes() {
   // the models-earnings endpoint. stats.tokens is the lifetime balance and is never used for the month. If only the earnings
   // call fails the answer is still 200 with monthly_earnings null and a short message; a model-stats failure keeps its status.
   // When Daily target is on, today's achieved tokens (05:30 IST .. 05:29 IST next day = one UTC calendar day) are added via
-  // getDailyEarnings (short-cached, reusable by push notifications). A failed daily read is daily_earnings null, never a fake 0.
+  // getDailyEarnings (short-cached, reusable by push notifications; pass ?fresh=1 to skip the cache). A failed daily read is daily_earnings null, never a fake 0.
   add("GET", "/api/model-stats", async (c) => {
     const setup = await readSetup(c);
     if (!setup) return json({ error: "Set up your profile first.", code: "not_configured" }, 409);
@@ -752,8 +752,9 @@ function routes() {
     const monthlyP = fetchMonthlyEarnings(c.env, setup.studio_username, setup.model_username, period)
       .then((v) => { monthly = v; })
       .catch((e) => { monthlyError = e instanceof StripchatError ? e.message : "Couldn't load this month's earnings."; });
+    const fresh = ["1", "true", "yes"].includes(qp(c, "fresh").toLowerCase());
     const dailyP = dailyOn
-      ? getDailyEarnings(c.env, c.ops, c.userId, null, { now }).then((d) => { daily = d; })
+      ? getDailyEarnings(c.env, c.ops, c.userId, null, { now, cache: !fresh }).then((d) => { daily = d; })
       : Promise.resolve();
     await Promise.all([monthlyP, dailyP]);
     return json({ ...setupOut(c, setup), stats, monthly_earnings: monthly, monthly_earnings_error: monthlyError,

@@ -52,7 +52,10 @@ test("Home: the top bar is sticky with the date line inside it, and cards open t
   assert.match(css, /\.phone-top\.home-top\{position:sticky;top:0;z-index:30;/);
   assert.match(app, /"phone-top" \+ \(active === "overview" \? " home-top" : ""\)/);
   const header = app.slice(app.indexOf("function homeHeader()"), app.indexOf("\n}\n", app.indexOf("function homeHeader()")));
-  assert.match(header, /class: "home-date", "data-clock": "date"/, "date and IST time live in the sticky header");
+  assert.match(header, /class: "home-clock", "aria-label": "India time"/, "IST clock sits in the sticky header, between the brand and Menu");
+  assert.match(header, /"data-clock": "hms"/);
+  assert.match(header, /"data-clock": "fulldate"/);
+  assert.equal(/home-date/.test(header), false, "the old under-brand date line is gone");
   assert.match(header, /class: "chip-btn menu-pill", href: "#menu"/);
   assert.match(app, /import \{ createLiveViewer \} from "\.\/liveviewer\.js"/);
   assert.match(app, /onclick: open/);
@@ -147,3 +150,27 @@ test("the speaker reveals a liquid-glass volume slider; mute still toggles; icon
   assert.match(css, /\.vw-vol-track\{[^}]*width:48px;height:132px/);
   assert.match(css, /\.vw-pill,\.vw-mute,\.vw-vol,\.vw-next\{[^}]*backdrop-filter:blur\(12px\)/);
 });
+
+test("Home header clock is centred between the brand and Menu, ticks every second, and uses IST with seconds", () => {
+  const header = app.slice(app.indexOf("function homeHeader()"), app.indexOf("\n}\n", app.indexOf("function homeHeader()")));
+  const brandAt = header.indexOf("home-brand");
+  const clockAt = header.indexOf("home-clock");
+  const menuAt = header.indexOf("menu-pill");
+  assert.ok(brandAt > 0 && clockAt > brandAt && menuAt > clockAt, "DOM order is brand, clock, Menu");
+  assert.match(app, /function istParts\(/);
+  assert.match(app, /hourCycle: "h23"/);
+  assert.match(app, /second: "2-digit"/);
+  assert.match(app, /year: "numeric"/);
+  assert.match(app, /timeZone: TZ/);
+  assert.match(app, /setInterval\(paintClock, 1000\)/);
+  assert.equal(/setInterval\(paintClock, 30000\)/.test(app), false, "the old 30-second tick is gone");
+  assert.match(css, /\.home-clock\{[^}]*position:absolute;left:50%;/);
+  assert.match(css, /\.home-clock\{[^}]*max-width:calc\(100% - 13\.25rem\)/);
+  assert.match(css, /\.home-clock-time\{[^}]*var\(--ph-font\)/);
+  assert.match(css, /\.home-clock-date\{[^}]*var\(--ph-font\)/);
+  assert.match(css, /\.home-clock-time\{[^}]*font:700 /);
+  assert.match(css, /\.home-clock-date\{[^}]*font:600 /);
+  assert.match(css, /\.phone-top\.home-top\{position:sticky;top:0;z-index:30;/);
+  assert.equal(/\.home-date\{/.test(css), false, "old under-brand date styles are gone");
+});
+

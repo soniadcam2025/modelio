@@ -493,19 +493,38 @@ function greetingWord() {
   if (hour < 17) return "Good afternoon";
   return "Good evening";
 }
+function istParts(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: TZ, hourCycle: "h23",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    day: "numeric", month: "short", year: "numeric",
+  }).formatToParts(now);
+  const g = (t) => parts.find((p) => p.type === t)?.value || "";
+  const month = g("month").toUpperCase();
+  return {
+    hms: `${g("hour")}:${g("minute")}:${g("second")}`,
+    h24: `${g("hour")}:${g("minute")}`,
+    date: `${g("day")} ${month} ${g("year")}`,
+    day: `${g("day")} ${month}`,
+  };
+}
 function paintClock() {
   const now = new Date();
-  const h24 = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  const p = istParts(now);
   const h12 = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" }).format(now);
-  const day = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, day: "numeric", month: "short" }).format(now).toUpperCase();
   document.querySelectorAll("[data-clock]").forEach((el) => {
-    el.textContent = el.dataset.clock === "12" ? `${h12} IST` : el.dataset.clock === "date" ? `${day} · ${h24} IST` : h24;
+    const kind = el.dataset.clock;
+    el.textContent = kind === "12" ? `${h12} IST`
+      : kind === "hms" ? `${p.hms} IST`
+      : kind === "fulldate" ? p.date
+      : kind === "date" ? `${p.day} · ${p.h24} IST`
+      : p.h24;
   });
 }
 function startClock() {
   paintClock();
   clearInterval(state.clockTimer);
-  state.clockTimer = setInterval(paintClock, 30000);
+  state.clockTimer = setInterval(paintClock, 1000);
 }
 function paintBadges() {
   for (const id of ["joins", "content"]) {
@@ -1024,15 +1043,18 @@ const DASH = "—";
 const numOrDash = (v) => (v === null || v === undefined ? DASH : num(v));
 
 function homeHeader() {
+  // Time and date sit in the horizontal centre, between the brand (left) and Menu (right),
+  // so they stay in view with the sticky top bar while the page scrolls.
   return h("div", { class: "home-hd" },
     h("div", { class: "home-head" },
       h("h1", { class: "ph-sr" }, "Overview"),
       h("a", { class: "home-brand", href: "#overview", "aria-label": "Modelio, Overview" },
         logoTile("home"),
         h("span", { class: "home-name" }, h("b", { class: "shimmer" }, "MODELIO"))),
-      h("a", { class: "chip-btn menu-pill", href: "#menu" }, icon("menu"), "Menu")),
-    // The date and IST time sit in the header too, so they stay in view with the logo and Menu while the page scrolls.
-    h("p", { class: "home-date", "data-clock": "date" }));
+      h("div", { class: "home-clock", "aria-label": "India time" },
+        h("span", { class: "home-clock-time", "data-clock": "hms" }),
+        h("span", { class: "home-clock-date", "data-clock": "fulldate" })),
+      h("a", { class: "chip-btn menu-pill", href: "#menu" }, icon("menu"), "Menu")));
 }
 
 function glanceTile(name, label, value) {
@@ -1069,14 +1091,20 @@ function dailyFillPercent(achieved, target) {
   if (!Number.isInteger(target) || target < 1) return 0;
   return Math.min(100, Math.max(0, (achieved / target) * 100));
 }
-function monthlyTargetCard({ onRetry } = {}) {
+function monthlyTargetCard({ onRetry, onRefresh } = {}) {
   const el = h("section", { class: "card tgt-card", "aria-labelledby": "tgt-h" });
   let target; // undefined = still loading; { tokens: null } = unset for this month
   let earned; // undefined = not loaded yet, null = couldn't load, number = this month's earnings so far
   let earnErr = null; // short message when the earnings read failed
   let dailyEarned; // undefined = not loaded yet, null = couldn't load, number = today's tokens (target day)
+  let lastRefresh = 0;
+  let refreshing = false;
+  let paintQueued = false;
+  const REFRESH_WAIT = 10_000;
   const dailyOn = () => target && target.daily_enabled && Number.isInteger(target.daily_tokens) && target.daily_tokens >= 1;
-  const dailyPill = () => {
+  // Width is set via the CSSOM (style.width), not a style="" attribute: CSP is style-src 'self'.
+  // fromWidth lets a refresh animate from the current fill to the new one (the node is recreated on paint).
+  const dailyPill = (fromWidth) => {
     if (!dailyOn()) return null;
     const known = typeof dailyEarned === "number";
     const fill = dailyFillPercent(known ? dailyEarned : null, target.daily_tokens);
@@ -1084,9 +1112,9 @@ function monthlyTargetCard({ onRetry } = {}) {
     const label = known
       ? `Daily ${shown} of ${num(target.daily_tokens)} tokens`
       : `Daily target ${num(target.daily_tokens)} tokens, earnings unavailable`;
-    // Width is set via the CSSOM (style.width), not a style="" attribute: CSP is style-src 'self'.
     const fillEl = h("span", { class: "tgt-daily-fill", "aria-hidden": "true" });
-    fillEl.style.width = `${fill}%`;
+    fillEl.style.width = fromWidth != null ? fromWidth : `${fill}%`;
+    if (fromWidth != null) requestAnimationFrame(() => { fillEl.style.width = `${fill}%`; });
     return h("span", { class: "tgt-daily-pill", "aria-label": label },
       fillEl,
       h("span", { class: "tgt-daily-text" }, h("small", {}, "Daily"), ` ${shown}/${num(target.daily_tokens)} tk`));
@@ -1103,33 +1131,79 @@ function monthlyTargetCard({ onRetry } = {}) {
     }
     const known = typeof earned === "number";
     const pct = known ? Math.min(100, Math.round((earned / target.tokens) * 100)) : 0;
-    const step = Math.min(100, Math.max(0, Math.round(pct / 5) * 5));
+    const prevBar = el.querySelector(".tgt-bar > i");
+    const fromWidth = prevBar && prevBar.style.width ? prevBar.style.width : "0%";
+    const prevDaily = el.querySelector(".tgt-daily-fill");
+    const fromDaily = prevDaily && prevDaily.style.width ? prevDaily.style.width : "0%";
+    const barFill = h("i");
+    barFill.style.width = fromWidth;
     put(el,
-      eyebrow(dailyPill()),
+      eyebrow(dailyPill(fromDaily)),
       h("div", { class: "tgt-row" },
         h("p", {}, h("span", { class: "numgrad" }, known ? num(earned) : DASH), h("span", { class: "tgt-of" }, ` / ${num(target.tokens)} tokens`)),
         h("b", { class: "tgt-pct" }, known ? `${pct}%` : DASH)),
       h("div", { class: "hbar tgt-bar", role: "progressbar", "aria-label": "Monthly target", "aria-valuemin": "0", "aria-valuemax": "100",
         ...(known ? { "aria-valuenow": String(pct) } : {}) },
-        h("i", { class: `w-${step}` })),
+        barFill),
       h("p", { class: "tgt-rem" }, icon("stack"), `${known ? num(Math.max(0, target.tokens - earned)) : DASH} remaining`),
       earnErr ? h("div", { class: "tgt-err", role: "alert" }, h("span", {}, earnErr),
         onRetry ? h("button", { type: "button", class: "model-change", onclick: onRetry }, "Retry") : null) : null);
+    requestAnimationFrame(() => { barFill.style.width = `${pct}%`; });
   }
+  function queuePaint() {
+    if (paintQueued) return;
+    paintQueued = true;
+    queueMicrotask(() => { paintQueued = false; paint(); });
+  }
+  function setRefreshing(on) {
+    refreshing = on;
+    el.classList.toggle("tgt-refreshing", on);
+    el.setAttribute("aria-busy", on ? "true" : "false");
+  }
+  async function refresh() {
+    if (!onRefresh || refreshing) return;
+    if (Date.now() - lastRefresh < REFRESH_WAIT) return;
+    setRefreshing(true);
+    try {
+      await onRefresh();
+      lastRefresh = Date.now();
+      toast("Updated");
+    } catch (e) {
+      toast(e.message || "Couldn't refresh", true);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+  const onControl = (t) => !!(t && t.closest && t.closest("button, a"));
+  let lastTap = 0;
+  el.addEventListener("touchend", (e) => {
+    if (onControl(e.target)) return;
+    const now = Date.now();
+    if (now - lastTap < 400) {
+      e.preventDefault();
+      lastTap = 0;
+      refresh();
+    } else lastTap = now;
+  }, { passive: false });
+  el.addEventListener("dblclick", (e) => {
+    if (onControl(e.target)) return;
+    e.preventDefault();
+    refresh();
+  });
   paint();
   return {
     el,
-    set(t) { target = t; paint(); },
+    set(t) { target = t; queuePaint(); },
     // value: this month's earnings (number) or null when unknown; error: short message shown with Retry when null.
     setEarnings(value, error = null) {
       earned = Number.isFinite(value) && value >= 0 ? value : null;
       earnErr = earned === null ? error : null;
-      paint();
+      queuePaint();
     },
     // value: today's achieved tokens (number) or null when unknown. A missing read leaves the fill empty.
     setDailyEarnings(value, error = null) {
       dailyEarned = Number.isFinite(value) && value >= 0 ? value : null;
-      paint();
+      queuePaint();
     },
   };
 }
@@ -1382,7 +1456,7 @@ function openLiveViewer(args) {
 
 async function pageHome(main) {
   if (!isPhone()) return pageOverview(main);
-  const tcard = monthlyTargetCard({ onRetry: () => loadStats() });
+  const tcard = monthlyTargetCard({ onRetry: () => loadStats(), onRefresh: () => refreshEarnings() });
   const live = liveModelsSection({
     onOpen: (m, el) => openLiveViewer({ model: m, section: live, origin: el, host: main.closest(".shell-phone") || document.getElementById("app") }),
   });
@@ -1425,19 +1499,29 @@ async function pageHome(main) {
     content.setAttribute("aria-hidden", "true");
     overlay[mode]();
   }
+  async function applyEarnings(r) {
+    model = { setup: r, stats: r.stats, error: null };
+    // This month's earnings only (never stats.tokens, the lifetime balance). Kept in the card, so a target save keeps it.
+    tcard.setEarnings(r.monthly_earnings, r.monthly_earnings_error || "Couldn't load this month's earnings.");
+    tcard.setDailyEarnings(r.daily_earnings, r.daily_earnings_error || "Couldn't load today's earnings.");
+  }
   async function loadStats() {
     try {
-      const r = await api("/api/model-stats");
-      model = { setup: r, stats: r.stats, error: null };
-      // This month's earnings only (never stats.tokens, the lifetime balance). Kept in the card, so a target save keeps it.
-      tcard.setEarnings(r.monthly_earnings, r.monthly_earnings_error || "Couldn't load this month's earnings.");
-      tcard.setDailyEarnings(r.daily_earnings, r.daily_earnings_error || "Couldn't load today's earnings.");
+      await applyEarnings(await api("/api/model-stats"));
     } catch (e) {
       model = { ...model, stats: null, error: `Couldn't load live figures: ${e.message}` };
       tcard.setEarnings(null);
       tcard.setDailyEarnings(null);
     }
     paintModel();
+  }
+  // Double-tap / double-click on the card: a fresh earnings read (bypasses the short daily cache).
+  async function refreshEarnings() {
+    const r = await api("/api/model-stats?fresh=1");
+    await applyEarnings(r);
+    if (r.monthly_earnings == null && r.daily_earnings == null) {
+      throw new Error(r.monthly_earnings_error || r.daily_earnings_error || "Couldn't refresh");
+    }
   }
   const seg = h("div", { class: "seg home-seg", "data-n": "2", role: "tablist", "aria-label": "Home view" },
     HOME_VIEWS.map(([id, label, name]) => h("button", { type: "button", class: "seg-btn", role: "tab", id: `home-tab-${id}`, "data-view": id,
