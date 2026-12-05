@@ -269,7 +269,7 @@ test("the CSP allows https images for live-model snapshots and stays otherwise s
   assert.equal(
     SECURITY_HEADERS["Content-Security-Policy"],
     "default-src 'self'; img-src 'self' blob: data: https:; media-src 'self' blob:; style-src 'self'; " +
-      "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      "script-src 'self'; connect-src 'self'; frame-src https://creative.whitetrafsa.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   );
   assert.equal(SECURITY_HEADERS["Content-Security-Policy"].includes("unsafe-inline"), false);
   assert.match(SECURITY_HEADERS["Content-Security-Policy"], /img-src 'self' blob: data: https:;/);

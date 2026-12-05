@@ -9,6 +9,10 @@
 export const STRIPCASH_MODELS_API = "https://go.whitetrafsa.com/api/models";
 export const STRIPCASH_USER_ID = "6259f7db3a5ed08592cb8d92055f011c28cabafb39fcf8be33aa58d092399f06";
 export const TARGET_DOMAIN = "lovcamx.online";
+// Stripcash's own Player widget (documented: Site parts > Player). The full-screen viewer shows it in an <iframe>, so the
+// stream plays from Stripcash and nothing is downloaded or rehosted here. The app's CSP allows exactly this one frame origin.
+export const PLAYER_ORIGIN = "https://creative.whitetrafsa.com";
+export const PLAYER_ID = "modelio-viewer";
 export const PAGE_SIZE = 10;
 export const COUNT_CHOICES = Object.freeze([10, 20, 30]);
 export const UPSTREAM_LIMIT = 100; // offset is not documented on api/models; fetch a larger page and slice
@@ -139,6 +143,15 @@ export function modelRoomUrl(username) {
   return `https://go.whitetrafsa.com/?userId=${STRIPCASH_USER_ID}&targetDomain=${TARGET_DOMAIN}&path=/${encodeURIComponent(username)}`;
 }
 
+// strict=1: only this model, never a substitute; the Player shows its own offline/private message otherwise.
+// Starts muted (iOS autoplay), our own speaker button and the page's postMessage bridge (playerId) control sound.
+export function playerUrl(username) {
+  if (!USERNAME_RE.test(String(username))) throw new LiveModelsError("invalid", "Invalid username.", 400);
+  const q = [`modelName=${encodeURIComponent(username)}`, "strict=1", `userId=${STRIPCASH_USER_ID}`, `playerId=${PLAYER_ID}`,
+    "autoplay=all", "muted=1", "volumeControl=0", "fullscreen=0", "hideModelName=1", "hideLiveBadge=1", "thumbFit=cover"];
+  return `${PLAYER_ORIGIN}/widgets/Player?${q.join("&")}`;
+}
+
 // ---------- mapping ----------
 
 const intOrNull = (v) => {
@@ -220,6 +233,7 @@ export function mapLiveModel(item, { liveOnly = true } = {}) {
     username,
     imageUrl: firstHttps(item.popularSnapshotUrl, item.snapshotUrl, item.verifiedPopularSnapshotUrl, item.previewUrlThumbSmall, item.avatarUrl),
     roomUrl: modelRoomUrl(username),
+    playerUrl: playerUrl(username),
     country: strOrNull(item.modelsCountry ?? item.country),
     viewers: intOrNull(item.viewersCount ?? item.viewers),
     favorites: intOrNull(item.favoritedCount ?? item.favoritesCount ?? item.favorites),
@@ -334,9 +348,16 @@ const namesMatch = (a, b) => String(a || "").toLowerCase() === String(b || "").t
 export async function featuredModel({ fetchImpl = fetch, now = Date.now(), setup = DEFAULT_SETUP, log = console } = {}) {
   const s = normalizeSetup(setup);
   if (!s.show_card || !s.card_username) return { enabled: false };
-  const url = featuredUrl(s.card_username);
+  return { enabled: true, ...(await lookupModel(s.card_username, { fetchImpl, now, log })) };
+}
+
+// One model by username (strict lookup), for the full-screen viewer and Show my Card. Same rules everywhere: the returned
+// username must match; only a public stream gets an image, extras and a player URL; anything else is text only.
+// state: online | private | offline | not_found.
+export async function lookupModel(username, { fetchImpl = fetch, now = Date.now(), log = console } = {}) {
+  const url = featuredUrl(username);
   // Fetch through the shared helper (same cache, same mapping) and also read the raw payload so a
-  // "Not found" can be diagnosed from Worker logs: status, count, returned usernames only — no tokens.
+  // "Not found" can be diagnosed from Worker logs: status, count, returned usernames only, no tokens.
   const rawHold = { status: 0, count: 0, usernames: [] };
   const wrap = async (input, init) => {
     const res = await fetchImpl(input, init);
@@ -353,20 +374,20 @@ export async function featuredModel({ fetchImpl = fetch, now = Date.now(), setup
   const list = await fetchModels(url, wrap, now, { liveOnly: false });
   try {
     log.info("featured_lookup", {
-      wanted: s.card_username,
+      wanted: username,
       upstream_status: rawHold.status,
       models_count: rawHold.count,
       usernames: rawHold.usernames,
       mapped: list.map((m) => m.username),
     });
   } catch { /* logging must never break the card */ }
-  const found = list.find((m) => namesMatch(m.username, s.card_username));
-  if (!found) return { enabled: true, found: false, state: "not_found", username: s.card_username };
+  const found = list.find((m) => namesMatch(m.username, username));
+  if (!found) return { found: false, state: "not_found", username };
   const status = found.status;
   // "public" is the documented live-in-public value. A few payloads say "online" or "live".
   if (status === "public" || status === "online" || status === "live") {
-    return { enabled: true, found: true, state: "online", username: found.username, model: publicModel(found) };
+    return { found: true, state: "online", username: found.username, model: publicModel(found) };
   }
   const state = ["private", "p2p", "groupShow"].includes(status) ? "private" : "offline";
-  return { enabled: true, found: true, state, username: found.username, status: status || null };
+  return { found: true, state, username: found.username, status: status || null };
 }
