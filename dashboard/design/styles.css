@@ -698,7 +698,7 @@ body{
 .amb i:nth-child(3){width:380px;height:380px;right:-150px;bottom:-80px;background:var(--ph-blob3)}
 .amb i:nth-child(4){width:230px;height:230px;left:20px;top:68%;background:var(--ph-blob1);opacity:.55}
 .phone-scroll,.login-phone-main{position:relative;z-index:1}
-.phone-scroll{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+.phone-scroll{padding-bottom:calc(94px + var(--ph-tabbar-bottom))}
 /* Padding-top must include the status-bar safe area so the system clock stays visible above the header (iOS PWA + black-translucent). Fallback 0px keeps the calc valid when env() is missing. */
 .phone-top{padding:calc(12px + env(safe-area-inset-top, 0px)) 12px 0}
 .shell-phone .pv{padding:2px 12px 4px;gap:8px}
@@ -770,8 +770,9 @@ html[data-mode="dark"] .ph-tile.g{background:rgba(235,200,115,.16);color:var(--p
 html[data-mode="light"] .ph-tile{background:rgba(197,48,60,.10);color:var(--ph-pink)}
 html[data-mode="light"] .ph-tile.g{background:rgba(166,124,24,.16);color:var(--ph-gold)}
 .foot{font:400 12.5px/1.4 var(--ph-font);color:var(--ph-text2);margin:10px 4px 0}
-/* iPhone-dock style bottom bar: floating inset rounded bar (not full width), 4 icon-only buttons, clear of the home indicator. */
-.tabbar{position:fixed;z-index:35;left:18px;right:18px;bottom:calc(10px + env(safe-area-inset-bottom, 0px));height:64px;border-radius:20px;padding:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;background:var(--ph-bar);backdrop-filter:blur(26px) saturate(190%) brightness(1.04);-webkit-backdrop-filter:blur(26px) saturate(190%) brightness(1.04);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1.5px 1px var(--ph-glass-hi),inset 0 -1px 2px var(--ph-inner),0 20px 36px -14px var(--ph-inner),var(--ph-drop)}
+/* iPhone-dock style bottom bar: floating inset rounded bar (not full width), 4 icon-only buttons. --ph-tabbar-bottom sits it closer to the screen edge (~half the previous 10px + safe-area gap) while still clearing the home indicator. */
+html{--ph-tabbar-bottom:max(6px, calc(env(safe-area-inset-bottom, 0px) - 12px))}
+.tabbar{position:fixed;z-index:35;left:18px;right:18px;bottom:var(--ph-tabbar-bottom);height:64px;border-radius:20px;padding:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;background:var(--ph-bar);backdrop-filter:blur(26px) saturate(190%) brightness(1.04);-webkit-backdrop-filter:blur(26px) saturate(190%) brightness(1.04);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1.5px 1px var(--ph-glass-hi),inset 0 -1px 2px var(--ph-inner),0 20px 36px -14px var(--ph-inner),var(--ph-drop)}
 .tabbar a.t{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;border-radius:12px;text-decoration:none;color:var(--ph-gold);opacity:.72;-webkit-tap-highlight-color:transparent}
 .tabbar a.t:hover{text-decoration:none;color:var(--ph-gold)}
 .tabbar a.t svg{width:26px;height:26px}
@@ -867,7 +868,7 @@ body.composing .tabbar{display:none}
 .drawer.composer .card{background:var(--ph-glass);border:0;border-radius:18px;box-shadow:inset 0 0 0 1px var(--ph-edge),var(--ph-drop)}
 .drawer.composer .btn-gold{background:var(--ph-grad);color:var(--ph-accent-ink)}
 html[data-mode="light"] .drawer.composer .btn-gold{color:#fff}
-.toasts{left:12px;right:12px;bottom:calc(92px + env(safe-area-inset-bottom));width:auto}
+.toasts{left:12px;right:12px;bottom:calc(82px + var(--ph-tabbar-bottom));width:auto}
 .toast{background:var(--ph-bar);color:var(--ph-text)}
 .shell-phone .small,.shell-phone .faint,.shell-phone .muted,.shell-phone .hint{color:var(--ph-text2)}
 .shell-phone .empty h4,.shell-phone .empty p{color:var(--ph-text2)}
@@ -1039,11 +1040,11 @@ html,body{max-width:100%}
 .shell-phone .tgt-row .tgt-pct{flex:none}
 .tgt-err{display:flex;align-items:center;gap:8px;margin:10px 0 0;font:600 12.5px/1.35 var(--ph-font);color:var(--ph-bad)}
 .tgt-err span{flex:1;min-width:0}
-/* Bottom bar: side safe areas always. The standalone position (above) is unchanged. In a browser tab (data-standalone="0",
-   set by pwa.js) the browser's own toolbar sits over the bottom and is not in safe-area-inset-bottom, so the bar, the
-   scroll padding and the toasts are lifted by 56px. */
+/* Bottom bar: side safe areas always. Vertical position uses --ph-tabbar-bottom (above). In a browser tab
+   (data-standalone="0", set by pwa.js) the browser's own toolbar sits over the bottom and is not in
+   safe-area-inset-bottom, so the bar, the scroll padding and the toasts are lifted by 56px. */
 .tabbar{left:calc(18px + env(safe-area-inset-left, 0px));right:calc(18px + env(safe-area-inset-right, 0px))}
-html[data-standalone="0"] .tabbar{bottom:calc(10px + env(safe-area-inset-bottom, 0px) + 56px)}
-html[data-standalone="0"] .phone-scroll{padding-bottom:calc(104px + env(safe-area-inset-bottom, 0px) + 56px)}
-html[data-standalone="0"] .toasts{bottom:calc(92px + env(safe-area-inset-bottom, 0px) + 56px)}
+html[data-standalone="0"] .tabbar{bottom:calc(var(--ph-tabbar-bottom) + 56px)}
+html[data-standalone="0"] .phone-scroll{padding-bottom:calc(94px + var(--ph-tabbar-bottom) + 56px)}
+html[data-standalone="0"] .toasts{bottom:calc(82px + var(--ph-tabbar-bottom) + 56px)}
 }

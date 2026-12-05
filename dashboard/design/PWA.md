@@ -67,8 +67,9 @@ lifetime tokens). Code: `istMonthUtcRange` in `cloudflare/src/target.js`, `fetch
   Overview (grid / home), Create, Video calls, Media. The active button sits in a rounded-square gold tile. Icons come
   from the `ICONS` map in `app.js` (swap those paths for Lucide later). Everything else, including Appearance, stays
   reachable from the header **Menu** pill. `pwa.js` sets `<html data-standalone="1|0">`. Installed (`1`): the bar sits
-  above the home indicator (`env(safe-area-inset-bottom)`). In a browser tab (`0`) the browser's own toolbar is not part
-  of that inset, so the bar, the scroll padding and the toasts are lifted by 56px.
+  close to the bottom edge at `max(6px, env(safe-area-inset-bottom) - 12px)`, still clear of the home indicator. In a
+  browser tab (`0`) the browser's own toolbar is not part of that inset, so the bar, the scroll padding and the toasts
+  are lifted by 56px. Page padding and toast position use the same `--ph-tabbar-bottom` offset so content is not hidden.
 
 The Telegram view runs the existing `pageOverview` (same `/api/overview`, video-call and bookings calls) the first
 time it is opened. The theme button has gone from the Overview header to match the approved design. Theme stays in

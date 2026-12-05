@@ -122,15 +122,16 @@ test("bottom bar: icons only (labels kept as aria-label), four tabs, floating in
   assert.match(appJs, /"aria-label": label, "aria-current"/);
   assert.equal(/icon\(name\), h\("span", \{\}, label\)/.test(appJs), false, "no text label under the icons");
   const bar = /\.tabbar\{[^}]*\}/.exec(css)[0];
-  assert.match(bar, /left:18px;right:18px;bottom:calc\(10px \+ env\(safe-area-inset-bottom, 0px\)\)/);
+  assert.match(css, /html\{--ph-tabbar-bottom:max\(6px, calc\(env\(safe-area-inset-bottom, 0px\) - 12px\)\)\}/);
+  assert.match(bar, /left:18px;right:18px;bottom:var\(--ph-tabbar-bottom\)/);
   assert.match(bar, /border-radius:20px/);
   assert.match(bar, /grid-template-columns:repeat\(4,1fr\)/);
   assert.match(bar, /backdrop-filter:blur\(/);
   assert.match(css, /\.tabbar a\.t svg\{width:26px;height:26px\}/);
   assert.match(css, /\.tabbar a\.t\.on::before\{[^}]*width:44px;height:44px;[^}]*border-radius:12px;[^}]*rgba\(166,124,24/);
   assert.match(css, /\.tabbar\{left:calc\(18px \+ env\(safe-area-inset-left, 0px\)\);right:calc\(18px \+ env\(safe-area-inset-right, 0px\)\)\}/);
-  assert.match(css, /\.phone-scroll\{padding-bottom:calc\(104px \+ env\(safe-area-inset-bottom\)\)\}/);
-  assert.match(css, /html\[data-standalone="0"\] \.tabbar\{bottom:calc\(10px \+ env\(safe-area-inset-bottom, 0px\) \+ 56px\)\}/);
-  assert.match(css, /html\[data-standalone="0"\] \.phone-scroll\{padding-bottom:calc\(104px \+ env\(safe-area-inset-bottom, 0px\) \+ 56px\)\}/);
+  assert.match(css, /\.phone-scroll\{padding-bottom:calc\(94px \+ var\(--ph-tabbar-bottom\)\)\}/);
+  assert.match(css, /html\[data-standalone="0"\] \.tabbar\{bottom:calc\(var\(--ph-tabbar-bottom\) \+ 56px\)\}/);
+  assert.match(css, /html\[data-standalone="0"\] \.phone-scroll\{padding-bottom:calc\(94px \+ var\(--ph-tabbar-bottom\) \+ 56px\)\}/);
   assert.equal(/html\[data-standalone="1"\]/.test(css), false, "standalone keeps the base rule");
 })
