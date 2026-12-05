@@ -1157,7 +1157,7 @@ body.vw-open{overscroll-behavior:none}
 .vw-off span:last-child{font:600 13px/1.4 var(--ph-font);color:rgba(255,255,255,.7);max-width:260px}
 .vw-top{position:absolute;z-index:3;top:12px;left:12px;right:12px;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;pointer-events:none}
 .vw-top>*{pointer-events:auto}
-.vw-pill,.vw-mute,.vw-next{background:linear-gradient(135deg,rgba(255,255,255,.30) 0%,rgba(255,255,255,.12) 40%,rgba(255,255,255,.05) 100%);-webkit-backdrop-filter:blur(12px) saturate(1.8) brightness(1.15) contrast(1.05);backdrop-filter:blur(12px) saturate(1.6) brightness(1.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18),inset 1.5px 1.5px 0 rgba(255,255,255,.5),inset 0 0 14px rgba(255,255,255,.2),0 8px 32px rgba(0,0,0,.25)}
+.vw-pill,.vw-mute,.vw-vol,.vw-next{background:linear-gradient(135deg,rgba(255,255,255,.30) 0%,rgba(255,255,255,.12) 40%,rgba(255,255,255,.05) 100%);-webkit-backdrop-filter:blur(12px) saturate(1.8) brightness(1.15) contrast(1.05);backdrop-filter:blur(12px) saturate(1.6) brightness(1.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18),inset 1.5px 1.5px 0 rgba(255,255,255,.5),inset 0 0 14px rgba(255,255,255,.2),0 8px 32px rgba(0,0,0,.25)}
 .vw-pill{display:inline-flex;align-items:center;min-height:52px;max-width:calc(100% - 64px);padding:6px 6px;border-radius:26px}
 .vw-stat{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:52px;padding:0 11px}
 .vw-stat b{font:800 16px/1.1 var(--ph-font);letter-spacing:-.01em;color:rgb(255,255,255);text-shadow:0 1px 2px rgba(0,0,0,.35);white-space:nowrap}
@@ -1175,4 +1175,10 @@ body.vw-open{overscroll-behavior:none}
 .vw-next svg{width:20px;height:20px}
 .vw-next:disabled{opacity:.6}
 .vw :focus-visible{outline:2px solid rgba(150,220,255,.95);outline-offset:2px}
+.vw-sound{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;flex:none}
+.vw-vol{width:48px;padding:10px 0;border-radius:24px}
+.vw-vol-track{position:relative;width:48px;height:132px;touch-action:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.vw-vol-track::before{content:"";position:absolute;left:50%;top:6px;bottom:6px;width:8px;margin-left:-4px;border-radius:99px;background:rgba(255,255,255,.22);box-shadow:inset 0 1px 2px rgba(0,0,0,.25)}
+.vw-vol-fill{position:absolute;left:50%;bottom:6px;width:8px;margin-left:-4px;border-radius:99px;background:rgb(255,69,58);box-shadow:0 0 10px rgba(255,69,58,.45);min-height:0;max-height:calc(100% - 12px)}
+.vw-vol-thumb{position:absolute;left:50%;width:22px;height:22px;margin-left:-11px;margin-bottom:-11px;border-radius:50%;background:rgb(255,255,255);box-shadow:0 1px 4px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.4);pointer-events:none}
 @media (prefers-reduced-motion:reduce){.vw-pulse{animation:none}.vw-loading-t{animation:none;background:none;color:rgba(255,255,255,.82);-webkit-text-fill-color:rgba(255,255,255,.82)}.vw-mute:active,.vw-next:active{transform:none}}
