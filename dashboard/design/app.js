@@ -1309,8 +1309,9 @@ function featuredCard(f, onOpen) {
     h("span", { class: "lm-off-tag" }, label));
 }
 
-// Live models below At a glance: the admin's Live Cam Setup decides the count, countries and categories on the Worker
+// Live models below At a glance: the admin's Live Cam Setup decides the count, countries, genders and categories on the Worker
 // (/api/live-models), and "Show my Card" adds one model above the grid (/api/live-models/featured).
+// Load more and the viewer's Next request the next page of that same setup; they never talk to Stripcash themselves.
 // Persistent element, so a stats refresh does not refetch.
 function liveModelsSection({ onOpen } = {}) {
   const featBox = h("div", { class: "lm-featbox", hidden: true });
@@ -3130,8 +3131,9 @@ const strengthHint = (pw) => !pw ? "" : pw.length < 6 ? "Too short: at least 6 c
 
 // ---------- Live Cam Setup (Menu → Live cam) ----------
 // Saved per signed-in admin on the Worker (GET/PUT /api/live-cam-setup, settings key livecam:<userId>, no schema change).
-// The Worker applies it to /api/live-models: 10/20/30 cards per fetch and per Load more, country (modelsCountry), categories
-// (tag=girls/<slug>,… any of them), and Show my Card (one model above the grid, looked up by username).
+// The Worker applies it to /api/live-models: 10/20/30 cards per fetch and per Load more, country (modelsCountry), gender
+// (tag=girls|couples|men|trans; with categories, tag=<gender>/<slug>, comma = any of them), and Show my Card
+// (one model above the grid, looked up by username).
 const regionName = (() => {
   try { const dn = new Intl.DisplayNames(["en"], { type: "region" }); return (code) => dn.of(code.toUpperCase()) || code.toUpperCase(); }
   catch { return (code) => code.toUpperCase(); }
@@ -3142,11 +3144,12 @@ const LIVECAM_NAME_RE = /^[A-Za-z0-9_.-]{2,64}$/;
 async function pageLiveCam(main) {
   const cfg = await api("/api/live-cam-setup");
   const opts = cfg.options;
-  const pick = (c) => ({ count: c.count, countries: [...c.countries], categories: [...c.categories], show_card: !!c.show_card, card_username: c.card_username || "" });
+  const pick = (c) => ({ count: c.count, countries: [...c.countries], categories: [...c.categories], genders: [...(c.genders || ["female"])], show_card: !!c.show_card, card_username: c.card_username || "" });
   let saved = pick(cfg);
   let draft = pick(cfg);
   let busy = false;
-  const norm = (d) => JSON.stringify({ count: d.count, countries: [...d.countries].sort(), categories: [...d.categories].sort(), show_card: !!d.show_card, card_username: String(d.card_username || "").trim().replace(/^@/, "") });
+  const factory = pick({ count: 10, countries: [], categories: (cfg.defaults && cfg.defaults.categories) || ["mobile", "blowjob", "deepthroat", "dildo-or-vibrator"], genders: (cfg.defaults && cfg.defaults.genders) || ["female"], show_card: false, card_username: "" });
+  const norm = (d) => JSON.stringify({ count: d.count, countries: [...d.countries].sort(), categories: [...d.categories].sort(), genders: [...(d.genders || [])].sort(), show_card: !!d.show_card, card_username: String(d.card_username || "").trim().replace(/^@/, "") });
   const dirty = () => norm(draft) !== norm(saved);
   const msg = h("p", { class: "help err", role: "alert", "aria-live": "assertive" });
 
@@ -3163,17 +3166,33 @@ async function pageLiveCam(main) {
   const allCountries = [...opts.countries].sort((a, b) => regionName(a).localeCompare(regionName(b)));
   const chips = h("div", { class: "lc-chips", "aria-label": "Selected countries" });
 
-  // 3. Categories
+  // 3. Gender (after Country, before Category). Multi-select: the API's tag param is a comma OR list.
+  const genderOpts = (opts.genders && opts.genders.length) ? opts.genders : [
+    { id: "female", label: "Female" }, { id: "couple", label: "Couple" }, { id: "male", label: "Male" }, { id: "trans", label: "Trans" },
+  ];
+  const genders = h("div", { class: "lc-chips", role: "group", "aria-label": "Gender" },
+    genderOpts.map((g) => h("button", { type: "button", class: "lc-chip", "data-gender": g.id, "aria-pressed": "false", onclick: () => {
+      const on = draft.genders.includes(g.id);
+      if (on && draft.genders.length === 1) return; // at least one gender must stay selected
+      draft.genders = on ? draft.genders.filter((x) => x !== g.id) : [...draft.genders, g.id]; paint();
+    } }, g.label)));
+
+  // 4. Categories
   const cats = h("div", { class: "lc-chips", role: "group", "aria-label": "Categories" },
     opts.categories.map((c) => h("button", { type: "button", class: "lc-chip", "data-cat": c.id, "aria-pressed": "false", onclick: () => {
       draft.categories = draft.categories.includes(c.id) ? draft.categories.filter((x) => x !== c.id) : [...draft.categories, c.id]; paint();
     } }, c.label)));
 
-  // 4. Show my Card
+  // 5. Show my Card
   const sw = h("button", { type: "button", class: "switch", role: "switch", "aria-checked": "false", "aria-label": "Show my Card", onclick: () => { draft.show_card = !draft.show_card; paint(); if (draft.show_card) nameIn.focus(); } });
   const nameIn = h("input", { class: "inp", type: "text", maxlength: "64", autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false",
     placeholder: "Your model username", "aria-label": "Model username", value: draft.card_username, oninput: (e) => { draft.card_username = e.target.value; msg.textContent = ""; } });
 
+  const resetBtn = h("button", { type: "button", class: "btn btn-ghost w-full", onclick: () => {
+    // Filter defaults only: Live cards, Country, Gender, Category. Show my Card is left as it is.
+    draft = { ...pick(factory), show_card: draft.show_card, card_username: draft.card_username };
+    paint();
+  } }, "Reset to defaults");
   const saveBtn = h("button", { type: "button", class: "btn btn-gold w-full", onclick: () => save() }, "Save");
 
   function paint() {
@@ -3184,6 +3203,7 @@ async function pageLiveCam(main) {
     put(chips, draft.countries.length
       ? draft.countries.map((c) => h("button", { type: "button", class: "lc-chip on", "aria-label": `Remove ${regionName(c)}`, onclick: () => { draft.countries = draft.countries.filter((x) => x !== c); paint(); } }, `${flagOf(c)} ${regionName(c)}`, " ✕"))
       : h("span", { class: "lc-any" }, "Any country"));
+    genders.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(draft.genders.includes(b.dataset.gender))));
     cats.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(draft.categories.includes(b.dataset.cat))));
     sw.setAttribute("aria-checked", String(draft.show_card));
     nameIn.disabled = !draft.show_card;
@@ -3214,10 +3234,11 @@ async function pageLiveCam(main) {
     h("p", { class: "sub lc-lead" }, "Choose what shows under Live models on Home."),
     card("Live cards", "How many cards load first, and how many each Load more adds.", countSeg),
     card("Country", "Show models from these countries. Leave it on Any to show everyone.", picker, chips),
+    card("Gender", "Pick one or more. Models matching any of them are shown.", genders),
     card("Category", "Pick as many as you like. Models matching any of them are shown.", cats),
     card("Show my Card", "Shows your own model first, on its own card above the grid.",
       h("div", { class: "lc-switch" }, h("span", {}, "Show my Card"), sw), nameIn),
-    msg, saveBtn);
+    msg, h("div", { class: "lc-actions" }, resetBtn, saveBtn));
   paint();
 }
 

@@ -4,7 +4,8 @@
 // token) and returns a short-cached page. Images are never downloaded or rehosted: the snapshot URLs pass through.
 //
 // Live Cam Setup is stored in the existing settings table, no schema change:
-//   livecam[:<userId>]  {"count":10|20|30,"countries":["us"],"categories":["big-tits"],"show_card":true,"card_username":"Name","saved_at":<unix>}
+//   livecam[:<userId>]  {"count":10|20|30,"countries":["us"],"genders":["female"],"categories":["big-tits"],"show_card":true,"card_username":"Name","saved_at":<unix>}
+// Gender is the public Models API `tag` group: girls, couples, men, trans (docs: "tag — gender tag").
 
 export const STRIPCASH_MODELS_API = "https://go.whitetrafsa.com/api/models";
 export const STRIPCASH_USER_ID = "6259f7db3a5ed08592cb8d92055f011c28cabafb39fcf8be33aa58d092399f06";
@@ -37,6 +38,18 @@ export const CATEGORIES = Object.freeze([
 ].map(([id, label]) => Object.freeze({ id, label, tag: `girls/${id}` })));
 const CATEGORY_IDS = new Set(CATEGORIES.map((c) => c.id));
 
+// Public Models API gender tags (aggregators docs: tag=girls | couples | men | trans). Labels are what the setup screen shows.
+// Category slugs are prefixed with the chosen gender tag (girls/blowjob, men/blowjob, …). `tag=men` alone is documented
+// to become men,-trans; an explicit Trans chip is sent as `trans` (or combined in a comma OR list).
+export const GENDERS = Object.freeze([
+  ["female", "Female", "girls"], ["couple", "Couple", "couples"], ["male", "Male", "men"], ["trans", "Trans", "trans"],
+].map(([id, label, tag]) => Object.freeze({ id, label, tag })));
+const GENDER_IDS = new Set(GENDERS.map((g) => g.id));
+
+// Factory defaults when no livecam row exists, and for "Reset to defaults". Stored in CATEGORIES / GENDERS order.
+export const DEFAULT_CATEGORIES = Object.freeze(["mobile", "blowjob", "deepthroat", "dildo-or-vibrator"]);
+export const DEFAULT_GENDERS = Object.freeze(["female"]);
+
 // ISO 3166-1 alpha-2 codes (lowercase) offered in the country picker; the browser names them with Intl.DisplayNames.
 export const COUNTRY_CODES = Object.freeze(("ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bl bm bn bo bq br bs bt bv bw by bz " +
   "ca cc cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk dm do dz ec ee eg eh er es et fi fj fk fm fo fr ga gb gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy " +
@@ -45,7 +58,13 @@ export const COUNTRY_CODES = Object.freeze(("ad ae af ag ai al am ao aq ar as at
   "tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug um us uy uz va vc ve vg vi vn vu wf ws ye yt za zm zw").split(" "));
 const COUNTRY_SET = new Set(COUNTRY_CODES);
 
-export const DEFAULT_SETUP = Object.freeze({ count: 10, countries: [], categories: [], show_card: false, card_username: "" });
+export const DEFAULT_SETUP = Object.freeze({
+  count: 10, countries: Object.freeze([]), categories: DEFAULT_CATEGORIES, genders: DEFAULT_GENDERS, show_card: false, card_username: "",
+});
+
+export function cloneSetup(s = DEFAULT_SETUP) {
+  return { count: s.count, countries: [...(s.countries || [])], categories: [...(s.categories || [])], genders: [...(s.genders || [])], show_card: !!s.show_card, card_username: s.card_username || "" };
+}
 
 export class LiveModelsError extends Error {
   constructor(code, message, status = 502) { super(message); this.code = code; this.status = status; }
@@ -77,6 +96,20 @@ export function normalizeSetup(input, { strict = false } = {}) {
     picked.add(id);
   }
   const categories = CATEGORIES.filter((c) => picked.has(c.id)).map((c) => c.id); // Boss's order
+  const gPicked = new Set();
+  const hasGenders = src.genders !== undefined && src.genders !== null;
+  for (const g of list(hasGenders ? src.genders : [])) {
+    const id = String(g ?? "").trim().toLowerCase();
+    if (!GENDER_IDS.has(id)) { bad("Pick genders from the list."); continue; }
+    gPicked.add(id);
+  }
+  // A missing gender field (old saved rows) becomes Female. An explicit empty list is repaired the same way;
+  // a strict PUT with an empty or all-invalid list is rejected so the screen cannot save "no gender".
+  let genders = hasGenders ? GENDERS.filter((g) => gPicked.has(g.id)).map((g) => g.id) : [...DEFAULT_GENDERS];
+  if (!genders.length) {
+    if (strict && hasGenders) bad("Pick at least one gender.");
+    genders = [...DEFAULT_GENDERS];
+  }
   const show_card = src.show_card === true;
   const name = String(src.card_username ?? "").trim().replace(/^@/, "");
   let card_username = "";
@@ -85,16 +118,26 @@ export function normalizeSetup(input, { strict = false } = {}) {
     else bad("That username doesn't look right. Use letters, numbers, dot, dash or underscore (2 to 64).");
   }
   if (show_card && !card_username) { bad("Enter your model username to show your card."); }
-  return { count, countries, categories, show_card: show_card && !!card_username, card_username };
+  return { count, countries, categories, genders, show_card: show_card && !!card_username, card_username };
 }
 
 export const setupOut = (setup) => ({
   ...setup,
-  options: { counts: COUNT_CHOICES, countries: COUNTRY_CODES, categories: CATEGORIES.map(({ id, label, tag }) => ({ id, label, tag })), max_countries: MAX_COUNTRIES },
+  defaults: cloneSetup(DEFAULT_SETUP),
+  options: {
+    counts: COUNT_CHOICES, countries: COUNTRY_CODES, max_countries: MAX_COUNTRIES,
+    categories: CATEGORIES.map(({ id, label, tag }) => ({ id, label, tag })),
+    genders: GENDERS.map(({ id, label, tag }) => ({ id, label, tag })),
+  },
 });
 
 export async function readSetup(ops, userId) {
-  try { return normalizeSetup(JSON.parse((await ops.getSetting(setupKey(userId))) || "null")); } catch { return { ...DEFAULT_SETUP }; }
+  // No row (or an unreadable one) → factory defaults. A saved row is normalised in place and never rewritten here.
+  try {
+    const raw = await ops.getSetting(setupKey(userId));
+    if (!raw) return cloneSetup(DEFAULT_SETUP);
+    return normalizeSetup(JSON.parse(raw));
+  } catch { return cloneSetup(DEFAULT_SETUP); }
 }
 
 export async function saveSetup(ops, userId, input, nowSecs) {
@@ -106,18 +149,31 @@ export async function saveSetup(ops, userId, input, nowSecs) {
 
 // ---------- upstream URLs ----------
 
-export function tagsFor(categories) { return CATEGORIES.filter((c) => (categories || []).includes(c.id)).map((c) => c.tag); }
+export function genderTags(genders) {
+  const ids = (genders && genders.length) ? genders : DEFAULT_GENDERS;
+  const tags = GENDERS.filter((g) => ids.includes(g.id)).map((g) => g.tag);
+  return tags.length ? tags : genderTags(DEFAULT_GENDERS);
+}
 
-// limit, tag (comma = OR; default girls), modelsCountry (comma list), fields=tags (only with categories), userId.
+// Comma = OR. No categories → the gender tag alone (girls / couples / men / trans). With categories →
+// each selected gender prefix plus each category slug (girls/blowjob, men/blowjob, …), in gender then category order.
+export function tagsFor(categories, genders) {
+  const bases = genderTags(genders);
+  const slugs = CATEGORIES.filter((c) => (categories || []).includes(c.id)).map((c) => c.id);
+  if (!slugs.length) return bases;
+  return bases.flatMap((g) => slugs.map((s) => `${g}/${s}`));
+}
+
+// limit, tag (comma = OR; gender group, or gender/slug categories), modelsCountry (comma list), fields=tags (only with categories), userId.
 // strict=1 is never sent here (it would include offline models), and applyGeobans is left at the API default.
 // Every value comes from a validated whitelist, so they are safe to place in the URL as they are.
-export function modelsListUrl({ limit, categories = [], countries = [] } = {}) {
-  const tags = tagsFor(categories);
-  const filtered = tags.length > 0 || countries.length > 0;
+export function modelsListUrl({ limit, categories = [], countries = [], genders } = {}) {
+  const tags = tagsFor(categories, genders);
+  const filtered = (categories && categories.length > 0) || countries.length > 0;
   const lim = Math.min(Math.max(1, Number(limit) || (filtered ? UPSTREAM_LIMIT_FILTERED : UPSTREAM_LIMIT)), 1000);
-  const q = [`limit=${lim}`, `tag=${tags.length ? tags.join(",") : "girls"}`];
+  const q = [`limit=${lim}`, `tag=${tags.join(",")}`];
   if (countries.length) q.push(`modelsCountry=${countries.join(",")}`);
-  if (tags.length) q.push("fields=tags");
+  if (categories && categories.length) q.push("fields=tags");
   q.push(`userId=${STRIPCASH_USER_ID}`);
   return `${STRIPCASH_MODELS_API}?${q.join("&")}`;
 }
@@ -276,21 +332,32 @@ export function parsePageQuery(url, size = PAGE_SIZE) {
 // ---------- filtering ----------
 
 const slugOf = (tag) => String(tag).split("/").pop();
-// A model matches when it carries any selected tag: the full slug ("girls/big-tits") or its last part ("big-tits").
+const isPrefixed = (tag) => String(tag).includes("/");
+// A model matches a selected tag when it carries the full slug ("girls/big-tits") or, if the payload only
+// sent the last part ("big-tits"), that slug. A different gender prefix ("men/big-tits") does not match.
 export function matchesTags(modelTags, selected) {
-  const have = new Set(modelTags.flatMap((t) => [t, slugOf(t)]));
-  return selected.some((tag) => have.has(tag) || have.has(slugOf(tag)));
+  const exact = new Set(modelTags);
+  const unprefixed = new Set(modelTags.filter((t) => !isPrefixed(t)).map(slugOf));
+  const slugs = new Set(modelTags.map(slugOf));
+  return selected.some((tag) => {
+    if (exact.has(tag)) return true;
+    const slug = slugOf(tag);
+    if (isPrefixed(tag)) return unprefixed.has(slug);
+    return slugs.has(slug);
+  });
 }
 
 // The country list is a hard filter (modelsCountry is a documented field; models without one are dropped).
 // The category list is applied only when the payload carries tags. If nothing matches by tag at all (for example the
 // upstream spells tags differently), the upstream order is kept: the tag param already ranks matching models first.
-export function applyFilters(models, { categories = [], countries = [], exclude = "" } = {}) {
+export function applyFilters(models, { categories = [], countries = [], genders, exclude = "" } = {}) {
   let out = models;
   if (exclude) out = out.filter((m) => m.username.toLowerCase() !== exclude.toLowerCase());
   if (countries.length) { const want = new Set(countries); out = out.filter((m) => m.country && want.has(m.country.toLowerCase())); }
-  const tags = tagsFor(categories);
-  if (tags.length && out.some((m) => m.tags.length)) {
+  // Post-filter by category slugs only. Gender is already the upstream `tag` group; filtering on "girls" alone
+  // would drop models whose payload omits the top-level gender tag.
+  if (categories.length && out.some((m) => m.tags.length)) {
+    const tags = tagsFor(categories, genders);
     const hit = out.filter((m) => m.tags.length && matchesTags(m.tags, tags));
     if (hit.length) out = hit;
   }
@@ -334,8 +401,8 @@ async function fetchModels(url, fetchImpl, now, mapOpts) {
 export async function listLiveModels(url, { fetchImpl = fetch, now = Date.now(), setup = DEFAULT_SETUP } = {}) {
   const s = normalizeSetup(setup);
   const { offset, limit } = parsePageQuery(url, s.count);
-  const all = await fetchModels(modelsListUrl({ categories: s.categories, countries: s.countries }), fetchImpl, now, { liveOnly: true });
-  const shown = applyFilters(all, { categories: s.categories, countries: s.countries, exclude: s.show_card ? s.card_username : "" });
+  const all = await fetchModels(modelsListUrl({ categories: s.categories, countries: s.countries, genders: s.genders }), fetchImpl, now, { liveOnly: true });
+  const shown = applyFilters(all, { categories: s.categories, countries: s.countries, genders: s.genders, exclude: s.show_card ? s.card_username : "" });
   const models = shown.slice(offset, offset + limit).map(publicModel);
   return { models, offset, limit, hasMore: offset + models.length < shown.length };
 }

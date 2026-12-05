@@ -5,9 +5,9 @@ import { test } from "node:test";
 import { hashPassword } from "../src/auth.js";
 import worker, { SECURITY_HEADERS } from "../src/index.js";
 import {
-  CACHE_MS, CATEGORIES, COUNTRY_CODES, PAGE_SIZE, STRIPCASH_USER_ID, TARGET_DOMAIN, UPSTREAM_LIMIT,
-  applyFilters, encodeModelsListName, extractModels, featuredModel, featuredUrl, listLiveModels, lookupModel, playerUrl, PLAYER_ORIGIN, mapLiveModel, modelRoomUrl, modelUsername, modelsListUrl,
-  normalizeSetup, parsePageQuery, resetLiveModelsCache, setupKey, USERNAME_RE,
+  CACHE_MS, CATEGORIES, COUNTRY_CODES, DEFAULT_CATEGORIES, DEFAULT_GENDERS, DEFAULT_SETUP, GENDERS, PAGE_SIZE, STRIPCASH_USER_ID, TARGET_DOMAIN, UPSTREAM_LIMIT,
+  applyFilters, encodeModelsListName, extractModels, featuredModel, featuredUrl, genderTags, listLiveModels, lookupModel, playerUrl, PLAYER_ORIGIN, mapLiveModel, modelRoomUrl, modelUsername, modelsListUrl,
+  normalizeSetup, parsePageQuery, resetLiveModelsCache, setupKey, tagsFor, USERNAME_RE,
 } from "../src/livemodels.js";
 import { makeD1 } from "./d1shim.mjs";
 
@@ -118,7 +118,8 @@ test("payload shapes: models[], data[], or a bare array", () => {
 test("Load more slices a cached larger upstream page; a second page does not refetch", async () => {
   const all = nModels(25);
   reply = jsonRes({ models: all, count: 25, total: 25 });
-  const first = await listLiveModels("https://local.test/api/live-models?limit=10&offset=0");
+  const open = { count: 10, categories: [], countries: [], genders: ["female"] };
+  const first = await listLiveModels("https://local.test/api/live-models?limit=10&offset=0", { setup: open });
   assert.equal(calls.length, 1);
   assert.equal(first.models.length, PAGE_SIZE);
   assert.equal(first.hasMore, true);
@@ -131,12 +132,12 @@ test("Load more slices a cached larger upstream page; a second page does not ref
   assert.equal(calls[0].headers.Authorization, undefined);
   assert.equal(/strict=|applyGeobans=/.test(calls[0].url), false);
 
-  const second = await listLiveModels("https://local.test/api/live-models?limit=10&offset=10");
+  const second = await listLiveModels("https://local.test/api/live-models?limit=10&offset=10", { setup: open });
   assert.equal(calls.length, 1, "served from the short cache");
   assert.equal(second.models[0].username, "Model_010");
   assert.equal(second.hasMore, true);
 
-  const last = await listLiveModels("https://local.test/api/live-models?limit=10&offset=20");
+  const last = await listLiveModels("https://local.test/api/live-models?limit=10&offset=20", { setup: open });
   assert.equal(last.models.length, 5);
   assert.equal(last.hasMore, false);
   assert.equal(calls.length, 1);
@@ -206,7 +207,7 @@ test("parsePageQuery defaults and caps", () => {
 });
 
 
-// ---------- Live Cam Setup: count, country, categories, Show my Card ----------
+// ---------- Live Cam Setup: count, country, gender, categories, Show my Card ----------
 
 const SETUP_URL = "/api/live-cam-setup";
 const put = (e, s, body) => call(e, s, SETUP_URL, { method: "PUT", body });
@@ -221,7 +222,13 @@ test("the category list is Boss's POPULAR order and maps to girls/ slugs; Mobile
 });
 
 test("settings validation: count 10/20/30, ISO countries, whitelisted categories, username format", () => {
-  assert.deepEqual(normalizeSetup({}), { count: 10, countries: [], categories: [], show_card: false, card_username: "" });
+  assert.deepEqual(normalizeSetup({}), { count: 10, countries: [], categories: [], genders: ["female"], show_card: false, card_username: "" });
+  assert.deepEqual(normalizeSetup({ categories: [] }).categories, [], "a saved empty category list is kept");
+  assert.deepEqual(normalizeSetup({ count: 20, countries: ["us"], categories: ["anal"] }).genders, ["female"], "a saved row with no gender field gets Female");
+  assert.deepEqual(normalizeSetup({ genders: ["male", "female", "male"] }, { strict: true }).genders, ["female", "male"], "unique, in list order");
+  assert.throws(() => normalizeSetup({ genders: [] }, { strict: true }), /at least one gender/);
+  assert.throws(() => normalizeSetup({ genders: ["ladies"] }, { strict: true }), /from the list/);
+  assert.deepEqual(normalizeSetup({ genders: [] }).genders, ["female"], "repairs an empty stored list");
   assert.equal(normalizeSetup({ count: 30 }).count, 30);
   assert.equal(normalizeSetup({ count: 25 }).count, 10, "repairs a stored bad value");
   assert.throws(() => normalizeSetup({ count: 25 }, { strict: true }), /10, 20 or 30/);
@@ -255,6 +262,25 @@ test("upstream URLs: tag is a comma OR list, modelsCountry is added, the default
   assert.equal(USERNAME_RE.test("Sexy_Riya-43"), true);
 });
 
+test("gender tags: Female/Couple/Male/Trans map to girls/couples/men/trans; categories are prefixed; defaults are factory values", () => {
+  assert.deepEqual(GENDERS.map((g) => [g.id, g.label, g.tag]), [["female", "Female", "girls"], ["couple", "Couple", "couples"], ["male", "Male", "men"], ["trans", "Trans", "trans"]]);
+  assert.deepEqual(DEFAULT_SETUP, { count: 10, countries: [], categories: ["mobile", "blowjob", "deepthroat", "dildo-or-vibrator"], genders: ["female"], show_card: false, card_username: "" });
+  assert.deepEqual(DEFAULT_CATEGORIES, ["mobile", "blowjob", "deepthroat", "dildo-or-vibrator"]);
+  assert.deepEqual(DEFAULT_GENDERS, ["female"]);
+  assert.ok(CATEGORIES.some((c) => c.id === "dildo-or-vibrator" && c.tag === "girls/dildo-or-vibrator"), "dildo-or-vibrator is the existing girls/ slug");
+  assert.deepEqual(genderTags(["female"]), ["girls"]);
+  assert.deepEqual(genderTags(["male", "trans"]), ["men", "trans"]);
+  assert.deepEqual(tagsFor([], ["female"]), ["girls"]);
+  assert.deepEqual(tagsFor(["blowjob", "mobile"], ["female"]), ["girls/mobile", "girls/blowjob"], "category order follows the POPULAR list");
+  assert.deepEqual(tagsFor(["blowjob"], ["male", "female"]), ["girls/blowjob", "men/blowjob"]);
+  assert.equal(modelsListUrl({ genders: ["male"] }), `https://go.whitetrafsa.com/api/models?limit=100&tag=men&userId=${STRIPCASH_USER_ID}`);
+  assert.equal(modelsListUrl({ genders: ["female", "couple"], categories: ["deepthroat", "blowjob"] }),
+    `https://go.whitetrafsa.com/api/models?limit=300&tag=girls/blowjob,girls/deepthroat,couples/blowjob,couples/deepthroat&fields=tags&userId=${STRIPCASH_USER_ID}`);
+  const factory = modelsListUrl({ categories: DEFAULT_CATEGORIES, genders: DEFAULT_GENDERS });
+  assert.equal(factory, `https://go.whitetrafsa.com/api/models?limit=300&tag=girls/mobile,girls/blowjob,girls/deepthroat,girls/dildo-or-vibrator&fields=tags&userId=${STRIPCASH_USER_ID}`);
+  assert.equal(/strict=/.test(factory), false);
+});
+
 test("filters: country is a hard filter, categories match tags (with a safe fallback), Show my Card is not repeated in the grid", () => {
   const m = (username, country, tags) => ({ username, country, tags, imageUrl: null, roomUrl: "", viewers: null, favorites: null, isNew: null, age: null, status: "public" });
   const all = [m("A", "us", ["girls/big-tits"]), m("B", "IN", ["big-ass"]), m("C", null, []), m("D", "us", ["girls/mobile", "girls/anal"])];
@@ -264,6 +290,9 @@ test("filters: country is a hard filter, categories match tags (with a safe fall
   assert.deepEqual(applyFilters(all, { categories: ["fisting"] }).map((x) => x.username), ["A", "B", "C", "D"], "no tag match at all keeps the tag-ranked upstream order");
   assert.deepEqual(applyFilters(all, { exclude: "d" }).map((x) => x.username), ["A", "B", "C"]);
   assert.deepEqual(applyFilters([m("X", "us", [])], { categories: ["anal"] }).map((x) => x.username), ["X"], "no tags in the payload: nothing to filter on");
+  assert.deepEqual(applyFilters(all, { categories: ["big-tits"], genders: ["male"] }).map((x) => x.username), ["A", "B", "C", "D"], "no men/big-tits match keeps upstream order");
+  const mixed = [m("G", "us", ["girls/blowjob"]), m("M", "us", ["men/blowjob"]), m("T", "us", ["trans/blowjob"])];
+  assert.deepEqual(applyFilters(mixed, { categories: ["blowjob"], genders: ["male", "trans"] }).map((x) => x.username), ["M", "T"]);
 });
 
 test("settings change the upstream request and never share a cached result", async () => {
@@ -281,6 +310,9 @@ test("settings change the upstream request and never share a cached result", asy
   assert.equal(calls.length, 3, "category and country each have their own cache entry");
   assert.match(calls[1].url, /tag=girls\/anal&fields=tags/);
   assert.match(calls[2].url, /tag=girls&modelsCountry=us&/);
+  await listLiveModels("https://local.test/api/live-models", { setup: { genders: ["male"], categories: ["anal"] } });
+  assert.equal(calls.length, 4, "gender has its own cache entry");
+  assert.match(calls[3].url, /tag=men\/anal&fields=tags/);
 });
 
 test("Show my Card: strict lookup, username must match, only a public stream gets an image", async () => {
@@ -372,9 +404,16 @@ test("Live Cam Setup routes: per-admin, saved in settings, CSRF + session, valid
   let r = await call(e, s, SETUP_URL);
   let out = await r.json();
   assert.equal(out.count, 10);
+  assert.deepEqual(out.countries, []);
+  assert.deepEqual(out.categories, ["mobile", "blowjob", "deepthroat", "dildo-or-vibrator"], "no saved row uses factory defaults");
+  assert.deepEqual(out.genders, ["female"]);
+  assert.deepEqual(out.defaults.categories, out.categories);
+  assert.deepEqual(out.defaults.genders, ["female"]);
   assert.equal(out.options.categories.length, 20);
+  assert.deepEqual(out.options.genders.map((g) => g.id), ["female", "couple", "male", "trans"]);
   assert.deepEqual(out.options.counts, [10, 20, 30]);
   assert.ok(out.options.countries.includes("us"));
+  assert.equal((await e.DB.prepare("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'livecam%'").first()).n, 0, "a GET does not invent a stored row");
 
   r = await put(e, s, { count: 25 });
   assert.equal(r.status, 400);
@@ -386,21 +425,38 @@ test("Live Cam Setup routes: per-admin, saved in settings, CSRF + session, valid
   r = await put(e, s, { count: 20, countries: ["us"], categories: ["anal", "mobile"], show_card: true, card_username: "@Mia_Rose" });
   assert.equal(r.status, 200);
   out = await r.json();
-  assert.deepEqual([out.count, out.countries, out.categories, out.show_card, out.card_username], [20, ["us"], ["mobile", "anal"], true, "Mia_Rose"]);
+  assert.deepEqual([out.count, out.countries, out.categories, out.genders, out.show_card, out.card_username], [20, ["us"], ["mobile", "anal"], ["female"], true, "Mia_Rose"]);
   const row = await e.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'livecam%'").first();
   assert.match(row.key, /^livecam(:.+)?$/);
-  assert.deepEqual(Object.keys(JSON.parse(row.value)).sort(), ["card_username", "categories", "count", "countries", "saved_at", "show_card"]);
+  assert.deepEqual(Object.keys(JSON.parse(row.value)).sort(), ["card_username", "categories", "count", "countries", "genders", "saved_at", "show_card"]);
+
+  // An already-saved row with no gender field is read as Female and is not rewritten until the next Save.
+  const raw = JSON.parse(row.value);
+  delete raw.genders;
+  raw.categories = [];
+  await e.DB.prepare("UPDATE settings SET value = ? WHERE key = ?").bind(JSON.stringify(raw), row.key).run();
+  const stale = await (await call(e, s, SETUP_URL)).json();
+  assert.deepEqual(stale.genders, ["female"]);
+  assert.deepEqual(stale.categories, [], "saved empty categories stay empty");
+  const still = JSON.parse((await e.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(row.key).first()).value);
+  assert.equal("genders" in still, false, "reading a legacy row does not write gender back");
+  assert.deepEqual(still.categories, []);
+
+  r = await put(e, s, { count: 20, countries: ["us"], categories: ["anal", "mobile"], genders: ["male", "trans"], show_card: true, card_username: "@Mia_Rose" });
+  assert.equal(r.status, 200);
+  out = await r.json();
+  assert.deepEqual(out.genders, ["male", "trans"]);
   const audit = (await (await call(e, s, "/api/audit")).json()).map((a) => a.action);
   assert.ok(audit.includes("live_cam_setup"));
 
   calls.length = 0;
-  reply = jsonRes({ models: [...nModels(45).map((m) => ({ ...m, modelsCountry: "us", tags: ["girls/anal"] })), fixture({ username: "Mia_Rose", modelsCountry: "us", tags: ["girls/anal"] })] });
+  reply = jsonRes({ models: [...nModels(45).map((m) => ({ ...m, modelsCountry: "us", tags: ["men/anal"] })), fixture({ username: "Mia_Rose", modelsCountry: "us", tags: ["men/anal"] })] });
   r = await call(e, s, "/api/live-models?offset=0");
   const page = await r.json();
   assert.equal(page.models.length, 20, "the saved count is the page size");
   assert.equal(page.hasMore, true);
   assert.equal(page.models.some((m) => m.username === "Mia_Rose"), false, "her card is not repeated in the grid");
-  assert.match(calls[0].url, /limit=300&tag=girls\/mobile,girls\/anal&modelsCountry=us&fields=tags&/);
+  assert.match(calls[0].url, /limit=300&tag=men\/mobile,men\/anal,trans\/mobile,trans\/anal&modelsCountry=us&fields=tags&/);
   assert.equal("tags" in page.models[0], false);
 
   reply = jsonRes({ models: [fixture({ username: "Mia_Rose", status: "public" })] });
@@ -419,7 +475,13 @@ test("Live Cam Setup is its own Menu row with an icon tile, a page, and every co
   assert.match(appSrc, /\["livecam", "Live Cam Setup", pageLiveCam\]/);
   assert.match(appSrc, /\["Live cam", \["livecam", "modelprofile"\]\],\n\s+\["Account & security"/, "its own row, just above Account & security");
   assert.match(appSrc, /livecam: "livecam"/);
-  for (const t of ['"Live cards"', '"Country"', '"Category"', '"Show my Card"', '"Your model username"', '"/api/live-cam-setup"', "opts.counts.map", "opts.categories.map"]) assert.ok(appSrc.includes(t), t);
+  for (const t of ['"Live cards"', '"Country"', '"Gender"', '"Category"', '"Show my Card"', '"Reset to defaults"', '"Your model username"', '"/api/live-cam-setup"', "opts.counts.map", "opts.categories.map", "opts.genders", '"Female"', '"Couple"', '"Male"', '"Trans"']) assert.ok(appSrc.includes(t), t);
+  assert.match(appSrc, /card\("Country"/);
+  assert.match(appSrc, /card\("Gender", "Pick one or more\. Models matching any of them are shown\."/);
+  assert.match(appSrc, /card\("Category"/);
+  assert.ok(appSrc.indexOf('card("Gender"') < appSrc.indexOf('card("Category"') && appSrc.indexOf('card("Country"') < appSrc.indexOf('card("Gender"'), "Gender sits after Country and before Category");
+  assert.match(appSrc, /if \(on && draft\.genders\.length === 1\) return/);
+  assert.match(cssSrc, /\.lc-chip\{min-height:44px/);
   assert.match(appSrc, /api\("\/api\/live-models\/featured"\)/);
   assert.match(cssSrc, /\.lm-card\.lm-feat\{display:block;width:100%;height:220px/);
   assert.match(cssSrc, /\.lm-off\{/);
