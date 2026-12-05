@@ -296,7 +296,7 @@ test("bundled frontend is served with security headers (no ASSETS binding)", asy
   const e = env({ ASSETS: undefined });
   const page = await worker.fetch(req("/"), e);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Shakhira Admin/);
+  assert.match(await page.text(), /<title>Modelio<\/title>/);
   assert.equal(page.headers.get("x-frame-options"), "DENY");
   assert.match((await worker.fetch(req("/static/app.js"), e)).headers.get("content-type"), /javascript/);
   assert.equal((await worker.fetch(req("/nope.txt"), e)).status, 404);

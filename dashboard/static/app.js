@@ -283,14 +283,14 @@ async function renderLogin(message) {
     } catch (ex) { err.hidden = false; err.textContent = ex.message; pw.select(); }
   } }, withEmail ? field("Email", email) : null, field("Password", pw), err, h("button", { class: "primary", type: "submit" }, "Sign in"));
   put(document.getElementById("app"), h("div", { class: "login" },
-    h("div", { class: "card glass" }, h("h1", {}, "💎 Shakhira admin"), h("p", { class: "muted" }, "Sign in to manage the channels."), form)));
+    h("div", { class: "card glass" }, h("h1", {}, "Modelio"), h("p", { class: "muted" }, "Sign in to manage the channels."), form)));
   (email || pw).focus();
 }
 
 function renderShell(active) {
   const close = () => document.body.classList.remove("nav-open");
   const nav = h("nav", { class: "nav", id: "sidenav", "aria-label": "Sections", onclick: (e) => { if (e.target.closest("a")) close(); } },
-    h("div", { class: "brand" }, h("span", {}, "💎"), "Shakhira", h("span", { class: "brand-sub" }, "Admin")),
+    h("div", { class: "brand" }, "Modelio"),
     navTree(NAV, active),
     h("div", { class: "nav-foot" },
       h("button", { onclick: toggleTheme }, "Light / dark"),

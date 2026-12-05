@@ -463,10 +463,11 @@ a.brand>span:not(.mark)>span{display:block;font-size:10.5px;letter-spacing:.24em
 .mark.mark-lg{width:64px;height:64px;font-size:40px;border-radius:20px;letter-spacing:0;text-transform:none}
 /* Modelio logo tile: the symbol image is the rounded tile itself (no second plate behind it). */
 .logo-tile{display:block;flex:none;width:42px;height:42px;border-radius:14px;object-fit:contain;background:black;box-shadow:0 0 0 1px var(--line2),0 0 26px -8px rgba(230,200,143,.45);user-select:none;-webkit-user-drag:none}
-.logo-tile.lg{width:64px;height:64px;border-radius:20px}
 .logo-tile.home{width:40px;height:40px;border-radius:13px}
 .logo-tile.lock{width:64px;height:64px;border-radius:20px;margin:0 auto 4px}
-.login-hero .logo-tile.lg{margin:0 auto}
+.login-logo{display:block;width:200px;max-width:60vw;height:auto;aspect-ratio:1/1;object-fit:contain;margin:0 auto;background:transparent;user-select:none;-webkit-user-drag:none}
+.login-foot{margin:6px 0 0;text-align:center;font-size:11.5px;line-height:1.3;letter-spacing:.02em;color:var(--tx3);opacity:.45}
+.ph-sr,.ph-hide{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 /* Onboarding (first-time registration): steps, gender choice, sign-in link. */
 .ob-steps{display:flex;align-items:center;gap:6px;margin:0 0 2px}
 .ob-dot{width:22px;height:4px;border-radius:2px;background:var(--line2)}
@@ -554,7 +555,6 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:rgba(230,200,1
 .login-wrap{position:relative;min-height:100vh;display:grid;place-items:center;padding:40px 20px;overflow:hidden}
 .login-card{position:relative;width:min(440px,100%);padding:38px 34px;border-radius:30px;animation:pop .6s var(--spring) both}
 .login-hero{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px}
-.login-hero .disp-xl{font-size:40px;line-height:1}
 .login-form{display:flex;flex-direction:column;gap:16px;margin-top:22px}
 .login-phone{position:relative;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:28px 20px;overflow:hidden}
 .login-phone-main{position:relative;display:flex;flex-direction:column;gap:18px}
@@ -812,7 +812,8 @@ select option{background:var(--ph-bg);color:var(--ph-text)}
 .ph-interval{position:relative}
 .login-phone{justify-content:center;padding:0;background:transparent;overflow:visible}
 .login-phone-main{display:flex;flex-direction:column;gap:8px;padding:20px 12px 32px;width:100%}
-.login-phone .logo-tile.lg{margin:0 auto 4px;box-shadow:0 0 0 1px var(--ph-edge),var(--ph-drop)}
+.login-phone .login-logo{width:180px;margin:0 auto}
+.login-phone .login-foot{color:var(--ph-text3);font-family:var(--ph-font);font-size:11.5px;margin-top:2px}
 .login-phone .seg.ob-gender{gap:0;padding:3px;border-radius:999px;background:var(--ph-field);border:0;box-shadow:inset 0 0 0 1px var(--ph-edge)}
 .login-phone .seg.ob-gender button{min-height:38px;height:38px;padding:0 6px;border-radius:999px;background:transparent;box-shadow:none;color:var(--ph-text2);font:600 14px/1 var(--ph-font)}
 .login-phone .seg.ob-gender button.on{background:var(--ph-glass-hi);color:var(--ph-text);box-shadow:inset 0 1px 1px rgba(255,255,255,.5),0 2px 8px rgba(0,0,0,.18)}
