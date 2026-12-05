@@ -14,7 +14,7 @@ const IST_OFFSET_MS = 330 * 60 * 1000;
 function styleControl(tag, attrs) {
   if (tag !== "button") return attrs;
   const cls = String(attrs.class || "");
-  if (cls.includes("nav-") || cls.includes("circle") || cls.includes("vw-") || cls.includes("chip-btn") || cls.includes("seg-btn") || cls.includes("type-chip") || cls.includes("folder-chip") || /(^|\s)(btn|link|switch|scrim|menu-btn|caret|sw)(\s|$)/.test(cls)) return attrs;
+  if (cls.includes("nav-") || cls.includes("circle") || cls.includes("vw-") || cls.includes("chip-btn") || cls.includes("seg-btn") || cls.includes("type-chip") || cls.includes("folder-chip") || cls.includes("info-btn") || /(^|\s)(btn|link|switch|scrim|menu-btn|caret|sw)(\s|$)/.test(cls)) return attrs;
   const extra = cls.split(/\s+/).filter((c) => c && c !== "primary" && c !== "danger" && c !== "small").join(" ");
   const kind = /(^|\s)primary(\s|$)/.test(cls) ? "btn btn-gold" : /(^|\s)danger(\s|$)/.test(cls) ? "btn btn-danger" : "btn";
   return { ...attrs, class: (kind + (extra ? " " + extra : "")).trim() };
@@ -457,6 +457,12 @@ const ICONS = {
   download: "M12 4v12M8 12l4 4 4-4M4 20h16",
   // Lucide chevron-left (back button) and radio (Live Cam Setup), ISC License, inlined, no CDN.
   chevl: "m15 18-6-6 6-6",
+  // Lucide info (section help), ISC License, inlined, no CDN.
+  info: [
+    ["circle", { cx: "12", cy: "12", r: "10" }],
+    ["path", { d: "M12 16v-4" }],
+    ["path", { d: "M12 8h.01" }],
+  ],
   // Lucide volume-x, volume-1 and volume-2 (live viewer sound button and volume bar), ISC License, inlined, no CDN.
   volx: [
     ["path", { d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" }],
@@ -2917,9 +2923,11 @@ async function pageMedia(main) {
     document.querySelector(".title-actions")?.replaceChildren(h("button", { type: "button", class: "circle", "aria-label": "Upload", onclick: () => {
       uploadsOpen = true; uploadsChip.classList.add("on"); uploadsChip.setAttribute("aria-pressed", "true"); drop.hidden = false; input.click();
     } }, icon("upload")));
+    const storageInfo = infoControl("Storage", "Private storage (Cloudflare R2): only signed-in admins can see these files.");
     put(main,
       h("div", { class: "media-page media-phone" },
-        h("p", { class: "sub" }, "Private storage (Cloudflare R2): only signed-in admins can see these files."),
+        infoHeading("h2", "Storage", storageInfo),
+        storageInfo.panel,
         storageBox,
         h("form", { class: "search-row", onsubmit: (e) => { e.preventDefault(); go({ q: search.value.trim() }); } },
           h("span", { class: "search-ico", "aria-hidden": "true" }, icon("search")),
@@ -2950,6 +2958,57 @@ async function pageMedia(main) {
             h("div", { class: "row sel-row" }, h("label", { class: "inline" }, pageCheck, "Select current page"), selectAllBtn, clearSel, selCount, bulk)),
           panel, scroller, pager))));
   await Promise.all([refreshStatus(), refreshTree(), loadPage(1)]);
+}
+
+
+// ---------- Shared info icons (Media, Video calls, and other screens) ----------
+// Long helper copy stays hidden until the ⓘ button is tapped. The glass panel
+// opens under the heading and closes on a second tap, a tap outside, or Escape.
+let openInfo = null;
+let infoSeq = 0;
+function closeInfo() {
+  if (!openInfo) return;
+  openInfo.panel.hidden = true;
+  openInfo.btn.setAttribute("aria-expanded", "false");
+  openInfo.btn.classList.remove("on");
+  openInfo = null;
+}
+function toggleInfo(entry, e) {
+  e?.preventDefault();
+  e?.stopPropagation();
+  if (openInfo && openInfo.btn === entry.btn) { closeInfo(); return; }
+  closeInfo();
+  entry.panel.hidden = false;
+  entry.btn.setAttribute("aria-expanded", "true");
+  entry.btn.classList.add("on");
+  openInfo = entry;
+}
+document.addEventListener("pointerdown", (e) => {
+  if (!openInfo) return;
+  if (openInfo.btn.contains(e.target) || openInfo.panel.contains(e.target)) return;
+  closeInfo();
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && openInfo && !document.querySelector(".guard-bg")) closeInfo();
+}, true);
+function infoControl(label, ...texts) {
+  const id = "info-p-" + (++infoSeq);
+  const panel = h("div", { class: "info-panel", id, hidden: true },
+    texts.map((t) => t instanceof Node ? t : h("p", { class: "small muted" }, t)));
+  const btn = h("button", { type: "button", class: "info-btn", "aria-label": "About " + label, "aria-expanded": "false", "aria-controls": id }, icon("info"));
+  const entry = { btn, panel };
+  btn.addEventListener("click", (ev) => toggleInfo(entry, ev));
+  return entry;
+}
+function infoHeading(tag, title, info, titleClass = "info-title") {
+  return h("div", { class: "info-head" },
+    h(tag, { class: titleClass }, title), info.btn);
+}
+function fieldWithInfo(label, input, hint) {
+  const info = infoControl(label, hint);
+  return h("div", { class: "field" },
+    h("div", { class: "info-head field-info" }, h("span", { class: "lbl" }, label), info.btn),
+    input, info.panel);
 }
 
 async function pageVideoCalls(main) {

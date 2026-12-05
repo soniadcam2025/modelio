@@ -907,15 +907,16 @@ html[data-mode="light"] .drawer.composer .btn-gold{color:#fff}
 .shell-phone .empty h4,.shell-phone .empty p{color:var(--ph-text2)}
 .media-phone{display:flex;flex-direction:column;gap:8px}
 .media-phone .sub{font:400 13px/1.35 var(--ph-font);margin:0 2px}
-.storage-line{margin:0 2px;font:500 12px/1.3 var(--ph-font);color:var(--ph-text2)}
+.storage-line{margin:0 2px;font:500 12px/1.3 var(--ph-font);color:var(--ph-text2);overflow-wrap:anywhere;word-break:break-word;white-space:normal}
 .storage-line.warn{color:var(--ph-warn-ink)}
-.media-phone .search-row{position:relative;display:flex;align-items:center}
-.media-phone .search-row input{padding-left:36px;min-height:44px}
+.media-phone .search-row{position:relative;display:flex;align-items:center;min-width:0}
+.media-phone .search-row input{padding-left:36px;min-height:44px;min-width:0;flex:1 1 auto;max-width:100%}
+.media-phone .search-row:has(.link) input{padding-right:56px}
 .media-phone .search-ico{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:16px;height:16px;color:var(--ph-text3);display:grid;pointer-events:none}
 .media-phone .search-ico svg{width:16px;height:16px}
 .media-phone .search-row .link{position:absolute;right:6px}
-.type-chips{display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--ph-field);box-shadow:inset 0 0 0 1px var(--ph-edge)}
-.type-chip{flex:1;min-height:36px;border:0;border-radius:999px;background:transparent;color:var(--ph-text2);font:600 13px/1 var(--ph-font);padding:0 4px}
+.type-chips{display:flex;gap:2px;padding:3px;border-radius:999px;background:var(--ph-field);box-shadow:inset 0 0 0 1px var(--ph-edge);min-width:0}
+.type-chip{flex:1;min-width:0;min-height:36px;border:0;border-radius:999px;background:transparent;color:var(--ph-text2);font:600 13px/1.15 var(--ph-font);padding:4px 2px;white-space:normal;overflow-wrap:anywhere}
 .type-chip.on{background:var(--ph-glass-hi);color:var(--ph-text);box-shadow:inset 0 1px 0 rgba(255,255,255,.5)}
 html[data-mode="light"] .type-chip.on{background:#fff;color:var(--ph-text)}
 .folder-chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -12px;padding:2px 12px}
@@ -1197,3 +1198,25 @@ body.vw-open{overscroll-behavior:none}
 .vw-vol-fill{position:absolute;left:50%;bottom:6px;width:8px;margin-left:-4px;border-radius:99px;background:rgb(255,69,58);box-shadow:0 0 10px rgba(255,69,58,.45);min-height:0;max-height:calc(100% - 12px)}
 .vw-vol-thumb{position:absolute;left:50%;width:22px;height:22px;margin-left:-11px;margin-bottom:-11px;border-radius:50%;background:rgb(255,255,255);box-shadow:0 1px 4px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.4);pointer-events:none}
 @media (prefers-reduced-motion:reduce){.vw-pulse{animation:none}.vw-loading-t{animation:none;background:none;color:rgba(255,255,255,.82);-webkit-text-fill-color:rgba(255,255,255,.82)}.vw-mute:active,.vw-next:active{transform:none}}
+
+
+/* ---------- Shared ⓘ info icons (Media, Video calls, and other screens) ---------- */
+/* The control is a 44px hit area with a small glyph. The long helper text sits in a
+   glass panel that opens under the heading (or field) and closes on a second tap or a
+   tap outside. */
+.info-head{display:flex;align-items:center;gap:2px;min-width:0}
+.info-head h2,.info-head .eyebrow,.info-head .lbl,.info-head .info-title{margin:0;flex:1 1 auto;min-width:0}
+.info-btn{flex:none;width:44px;height:44px;margin:0;padding:0;border:0;border-radius:50%;background:transparent;box-shadow:none;color:var(--ph-text2, var(--tx3));display:grid;place-items:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.info-btn svg{width:18px;height:18px;opacity:.72}
+.info-btn.on,.info-btn[aria-expanded="true"]{color:var(--ph-accent, var(--gold));background:rgba(255,255,255,.07)}
+.info-btn:focus-visible{outline:2px solid var(--ph-accent, var(--gold));outline-offset:2px}
+.info-panel{display:none;margin:4px 0 10px;padding:12px 14px;border-radius:16px;background:var(--ph-glass, rgba(255,255,255,.08));box-shadow:inset 0 0 0 1px var(--ph-edge, rgba(255,255,255,.15)),inset 1px 1px 0 rgba(255,255,255,.28);backdrop-filter:blur(12px) saturate(1.6);-webkit-backdrop-filter:blur(12px) saturate(1.6)}
+.info-panel:not([hidden]){display:block;animation:info-open .22s ease}
+.info-panel p{margin:0 0 8px;font:500 12.5px/1.45 var(--ph-font, inherit);color:var(--ph-text2, var(--tx3))}
+.info-panel p:last-child{margin:0}
+@keyframes info-open{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.info-panel:not([hidden]){animation:none}}
+.field-info{margin:0}
+.info-head h2,.info-head .eyebrow,.info-head .lbl,.info-head .info-title,.info-panel p{overflow-wrap:anywhere}
+.media-phone .info-head{margin:0 2px}
+.media-phone .info-title{font:700 17px/1.2 var(--ph-font);letter-spacing:-.02em;color:var(--ph-text);text-transform:none}
