@@ -76,7 +76,8 @@ export async function getDailyEarnings(env, ops, userId, targetDay, { now, fetch
   try {
     const tokens = await fetchMonthlyEarnings(env, studio, model, period, fetchImpl ?? fetch);
     const value = { tokens, error: null, period };
-    if (useCache) remember(key, value, at * 1000);
+    // A bypassed read (cache: false) still writes, so the next ordinary Home open sees the fresh figure.
+    remember(key, value, at * 1000);
     return { ...value, cached: false };
   } catch (e) {
     return fail(e instanceof StripchatError ? e.message : "Couldn't load today's earnings.", period);

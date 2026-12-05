@@ -277,6 +277,11 @@ test("model-stats: when Daily target is on, daily_earnings is today's total for 
   assert.equal((await r2.json()).daily_earnings, 1200);
   assert.equal(calls.filter((c) => /models-earnings/.test(c.url) && isDay(c.url)).length, 1);
 
+  // a double-tap refresh passes ?fresh=1 and hits Stripchat again for today
+  const rFresh = await call(e, s, "/api/model-stats?fresh=1");
+  assert.equal((await rFresh.json()).daily_earnings, 1200);
+  assert.equal(calls.filter((c) => /models-earnings/.test(c.url) && isDay(c.url)).length, 2, "?fresh=1 bypasses the daily cache");
+
   // a failed daily read leaves the month intact and shows unknown (null), never a made-up 0
   resetDailyEarningsCache();
   earningsReply = (url) => isDay(url)
