@@ -121,7 +121,7 @@ The Worker chooses its database like this (`cloudflare/src/index.js`):
 - If `SUPABASE_URL` and `SUPABASE_SECRET_KEY` are both set, it uses Supabase via `public.shakhira_exec`. That is production and staging.
 - Otherwise it uses the D1 binding `DB`. Production does **not** have a `DB` binding. Do not “fix” that by applying `cloudflare/migrations/` to `LIVE_DB` or to any production D1 database.
 
-Dashboard sign-in in production is Supabase Auth (`AUTH_MODE=supabase`). The account must have `app_metadata.shakhira_admin = true`. After a successful Auth login the Worker issues its own 12-hour session cookie (HttpOnly, Secure, SameSite=Strict) and a CSRF token. Failed logins are limited to 5 per client address and 20 overall per 15 minutes.
+Dashboard sign-in in production is Supabase Auth (`AUTH_MODE=supabase`). The account must have `app_metadata.shakhira_admin = true`. After a successful Auth login the Worker issues its own signed session cookie (HttpOnly, Secure, SameSite=Strict, kept 365 days and renewed on use, so people stay signed in on that device until they sign out) and a CSRF token. The sign-in box takes the email, or a user ID the owner admin assigned and switched on in Admin account → Sign-in IDs; every failed sign-in shows the same message, "Incorrect email, user ID or password." Failed logins are limited to 5 per client address and 20 overall per 15 minutes.
 
 ## How production runs
 

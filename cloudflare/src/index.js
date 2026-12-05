@@ -1,7 +1,7 @@
 // Shakhira admin dashboard + send-only automation as a Cloudflare Worker (staging).
 // Same /api routes as dashboard/app.py. tg.lovcamx.online serves the Claude design UI; every other host serves dashboard/static.
 
-import { LoginLimiter, Sessions, constantTimeEqual, readCookie, verifyPassword } from "./auth.js";
+import { LoginLimiter, SESSION_SECONDS, Sessions, constantTimeEqual, readCookie, verifyPassword } from "./auth.js";
 import { SupabaseDB } from "./pg.js";
 import { runBackup } from "./backup.js";
 import { botAllows, BotStore, PERMISSIONS } from "./bots.js";
@@ -12,13 +12,16 @@ import { queueManualAutoPost, readAutopost, runCycle, sendItem, sendQueuedItem }
 import { SendOnlyTelegram } from "./telegram.js";
 import { bookingSummary, handleVcHostJoin, handleVcHostJoinById, handleVcJoin, handleVcWebhook, listBookings, loadVcConfig, refundBooking, registerVcWebhook, saveVcConfig, sendDailyVcPromo, sendVcTestPromo, vcClient } from "./videocall.js";
 import { AdminAccount, AuthCheckError, LinkError, PASSWORD_HASH_KEY, RegisterError, resetSessionsFor } from "./account.js";
-import { emailAlert, mailConfigured } from "./mail.js";
+import { emailAlert, listAdmins, mailConfigured, pickOwner } from "./mail.js";
+import { LoginIdError, clearLoginId, lookupLoginUid, readLoginIds, setLoginId } from "./loginid.js";
 import { MediaStore, mediaSources, setMediaSources, SOURCE_LABELS } from "./r2media.js";
 import { fetchMonthlyEarnings, fetchStudioModel, parseSetup, PRESET_STUDIOS, StripchatError, studioKeyConfigured } from "./stripchat.js";
 import { applyTarget, istMonthUtcRange, parseTarget, resolveTarget, TargetError } from "./target.js";
 import BUNDLED_ASSETS, { design as DESIGN_ASSETS } from "./assets.generated.js";
 
 const SESSION_COOKIE = "sb_session";
+// Persistent sign-in: the cookie lasts a year (browsers cap it at 400 days) and is renewed while it is used (handleApi).
+const sessionCookie = (token) => `${SESSION_COOKIE}=${token}; Max-Age=${SESSION_SECONDS}; Path=/; HttpOnly; Secure; SameSite=Strict`;
 
 // The database: Supabase (Postgres) when its URL and secret key are configured, otherwise the Worker's D1 binding.
 export function getDB(env) {
@@ -57,6 +60,44 @@ const authMode = (env) => (String(env.AUTH_MODE || "").toLowerCase() === "supaba
 function clientAddress(request) {
   const h = request.headers;
   return h.get("cf-connecting-ip") || h.get("x-real-ip") || (h.get("x-forwarded-for") || "").split(",")[0].trim() || "unknown";
+}
+
+// ---- Sign-in with an email or an admin-assigned user ID (loginid.js) ----
+const LOGIN_FAILED = "Incorrect email, user ID or password."; // the ONE message for every failed sign-in
+const NO_USER = "00000000-0000-0000-0000-000000000000"; // never exists: Supabase answers 404
+const NO_ACCOUNT_EMAIL = "no-account@login.invalid"; // never exists: its password grant always fails (the "dummy hash check")
+
+// One Supabase Auth user by id (service key). status 0 = Supabase could not be reached.
+async function supabaseUser(env, uid, fetchImpl = fetch) {
+  try {
+    const res = await fetchImpl(`${env.SUPABASE_URL.replace(/\/+$/, "")}/auth/v1/admin/users/${encodeURIComponent(uid)}`, {
+      headers: { apikey: env.SUPABASE_SECRET_KEY, authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` } });
+    const user = res.ok ? await res.json().catch(() => null) : null;
+    return { status: res.status, user: user && typeof user === "object" ? user : null };
+  } catch { return { status: 0, user: null }; }
+}
+
+// The user-ID way in. ALWAYS the same two Supabase calls (admin lookup, then a password grant) whether or not the ID exists,
+// is switched on or the password is right, so neither the response nor its timing says which part was wrong: an unknown or
+// switched-off ID looks up the all-zero id (404) and then tries a dummy address with the typed password. Returns the user or null.
+async function signInWithLoginId(c, identifier, password) {
+  if (!identifier) return null; // nothing typed: nothing to look up (an empty email never called Supabase either)
+  const found = await lookupLoginUid(c.ops, identifier);
+  const uid = found || NO_USER;
+  const { user: target } = await supabaseUser(c.env, uid);
+  const usable = !!found && target?.id === uid && target.app_metadata?.shakhira_admin === true && !!target.email;
+  const user = await supabaseSignIn(c.env, usable ? String(target.email).toLowerCase() : NO_ACCOUNT_EMAIL, password);
+  return usable && user?.id === uid ? user : null;
+}
+
+// The daily check of a long-lived session: "ok", "gone" (deleted, no longer an admin, or banned) or "unknown" (Supabase
+// did not answer properly: the session is kept and the check is retried on the next request).
+async function accountStatus(env, uid, nowSec) {
+  const { status, user } = await supabaseUser(env, uid);
+  if (status === 404) return "gone";
+  if (!user) return "unknown";
+  const bannedUntil = Date.parse(user.banned_until || "");
+  return user.app_metadata?.shakhira_admin !== true || (Number.isFinite(bannedUntil) && bannedUntil > nowSec * 1000) ? "gone" : "ok";
 }
 
 // Supabase Auth: password grant, then require app_metadata.shakhira_admin (set only by the service key, never by users).
@@ -178,21 +219,25 @@ function routes() {
     const client = clientAddress(c.request);
     if (await c.limiter.blocked(client)) return err("Too many attempts. Wait 15 minutes.", 429);
     const b = await body(c.request);
-    let who = c.config.adminName, uid = "";
+    let who = c.config.adminName, uid = "", viaId = false;
     if (authMode(c.env) === "supabase") {
-      const email = String(b.email ?? "").trim().toLowerCase().slice(0, 200);
-      const user = email ? await supabaseSignIn(c.env, email, String(b.password ?? "").slice(0, 200)) : null;
-      if (!user || !user.id) { await c.limiter.failed(client); return err("Wrong email or password", 401); }
-      who = email; uid = String(user.id); // the session is bound to this admin's Supabase user id
+      // One field: an email (has an "@") or a user ID the owner admin switched on. Older clients send it as "email".
+      const identifier = String(b.identifier ?? b.email ?? "").trim().slice(0, 200);
+      const password = String(b.password ?? "").slice(0, 200);
+      const byEmail = identifier.includes("@");
+      const user = byEmail ? await supabaseSignIn(c.env, identifier.toLowerCase(), password) : await signInWithLoginId(c, identifier, password);
+      if (!user || !user.id) { await c.limiter.failed(client); return err(LOGIN_FAILED, 401); }
+      who = byEmail ? identifier.toLowerCase() : String(user.email || "").toLowerCase(); viaId = !byEmail;
+      uid = String(user.id); // the session is bound to this admin's Supabase user id
     } else if (!(await verifyPassword(String(b.password ?? ""), (await c.ops.getSetting(PASSWORD_HASH_KEY)) || c.env.DASHBOARD_PASSWORD_HASH || ""))) {
       await c.limiter.failed(client);
       return err("Wrong password", 401);
     }
     await c.limiter.succeeded(client);
-    await c.ops.audit(who, "login", `from ${client}`);
+    await c.ops.audit(who, "login", `from ${client}${viaId ? " (user ID)" : ""}`);
     const token = await c.sessions.issue(undefined, uid);
     const res = json({ user: c.config.adminName, csrf: await c.sessions.csrfFor(token) });
-    res.headers.set("Set-Cookie", `${SESSION_COOKIE}=${token}; Max-Age=43200; Path=/; HttpOnly; Secure; SameSite=Strict`);
+    res.headers.set("Set-Cookie", sessionCookie(token));
     return res;
   }, { auth: false });
   // Cron hand-off from the Cloudflare staging Worker (one signed request per minute) so the cycle runs next to the database.
@@ -231,7 +276,7 @@ function routes() {
     await c.sessions.revoke(c.token);
     const token = await c.sessions.issue(now + 1, c.userId || ""); // issued after the cut-off, so only this browser stays signed in
     const res = json({ ...payload, csrf: await c.sessions.csrfFor(token) });
-    res.headers.set("Set-Cookie", `${SESSION_COOKIE}=${token}; Max-Age=43200; Path=/; HttpOnly; Secure; SameSite=Strict`);
+    res.headers.set("Set-Cookie", sessionCookie(token));
     return res;
   };
   add("GET", "/api/account", async (c) => json(await account(c).view()));
@@ -356,6 +401,47 @@ function routes() {
     res.headers.set("Set-Cookie", `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict`);
     return res;
   });
+
+  // ---- Sign-in IDs: the owner admin gives people a user ID they can sign in with (loginid.js). Owner only. ----
+  const NOT_OWNER = "Only the owner admin can manage sign-in IDs";
+  // The admins and the owner, when the caller's session is the owner's own (bound to the owner's user id); otherwise null.
+  const ownerContext = async (c) => {
+    if (authMode(c.env) !== "supabase" || !c.userId) return null;
+    const admins = await listAdmins(c.env);
+    const owner = admins ? pickOwner(admins) : null;
+    return owner && String(owner.id) === c.userId ? { admins, owner } : null;
+  };
+  const loginIdRow = (c, owner, u, rec) => ({ user_id: u.id, email: String(u.email || ""), name: String(u.user_metadata?.name || ""),
+    is_owner: u.id === owner.id, is_you: u.id === c.userId, login_id: rec?.id || null, login_id_enabled: rec?.enabled === true });
+  add("GET", "/api/admin/users", async (c) => {
+    const ctx = await ownerContext(c);
+    if (!ctx) return err(NOT_OWNER, 403);
+    const ids = await readLoginIds(c.ops);
+    return json({ users: ctx.admins.map((u) => loginIdRow(c, ctx.owner, u, ids.get(String(u.id)))) });
+  });
+  add("PUT", "/api/admin/users/([A-Za-z0-9-]{1,64})/login-id", async (c, m) => {
+    const ctx = await ownerContext(c);
+    if (!ctx) return err(NOT_OWNER, 403);
+    const target = ctx.admins.find((u) => String(u.id) === m[1]);
+    if (!target) return json({ error: "No such user" }, 404);
+    const b = await body(c.request);
+    const wanted = String(b.login_id ?? "").trim(), enabled = b.enabled === true, by = ctx.owner.email;
+    try {
+      if (!wanted) { // empty = clear (which also switches ID sign-in off)
+        if (enabled) throw new LoginIdError("Enter a user ID before switching it on.");
+        const prev = await clearLoginId(c.ops, target.id);
+        if (prev) await c.ops.audit(by, "login_id_clear", `user ${target.id} id ${prev.id} sign-in off`);
+      } else {
+        const r = await setLoginId(c.ops, target.id, wanted, enabled, by, c.ops.now());
+        if (r.action !== "none") await c.ops.audit(by, r.action === "set" ? "login_id_set" : "login_id_toggle", `user ${target.id} id ${r.record.id} sign-in ${r.record.enabled ? "on" : "off"}`);
+      }
+    } catch (e) {
+      if (e instanceof LoginIdError) return json({ error: e.message }, e.status);
+      throw e;
+    }
+    return json(loginIdRow(c, ctx.owner, target, (await readLoginIds(c.ops)).get(String(target.id))));
+  });
+
   add("GET", "/api/me", async (c) => json({ user: c.config.adminName, csrf: await c.sessions.csrfFor(c.token),
     capabilities: ["post_expiry", "paid_media_automation", "hashtags", "backup", "member_sync", "telegram_status", "bots", "content_v2"], environment: c.config.environment, automation: automationMode(c.env, c.config) }));
 
@@ -687,6 +773,7 @@ export async function handleApi(request, env, now = () => Math.floor(Date.now() 
   try { db = getDB(env); sessions = new Sessions(env.DASHBOARD_SECRET, db, now); } catch (e) { return err("Dashboard is not configured: " + e.message, 503); }
   const c = { request, env, url, config, sessions, limiter: new LoginLimiter(db, now), ops: new Ops(db, now), actor: config.adminName, token: null, userId: "" };
   try { c.env = await effectiveEnv(env, c.ops); c.config = loadConfig(c.env); } catch { /* the database check in /api/health reports problems */ }
+  let renewed = null; // a fresh cookie for a long-lived session: at most once a day
   if (route.auth) {
     c.token = readCookie(request, SESSION_COOKIE);
     const session = await sessions.read(c.token);
@@ -696,9 +783,26 @@ export async function handleApi(request, env, now = () => Math.floor(Date.now() 
       const sent = request.headers.get("x-csrf-token") || "";
       if (!sent || sent !== (await sessions.csrfFor(c.token))) return err("Security check failed; reload the page", 403);
     }
+    if (session.renew) {
+      // Once a day a long-lived session is re-checked against Supabase (still an admin, not banned?) and slid forward.
+      const status = authMode(c.env) === "supabase" && session.uid ? await accountStatus(c.env, session.uid, now()) : "ok";
+      if (status === "gone") {
+        await sessions.revoke(c.token);
+        const res = err("Please sign in", 401);
+        res.headers.set("Set-Cookie", `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict`);
+        return res;
+      }
+      if (status === "ok") renewed = await sessions.renew(session);
+      else console.warn("session_recheck_failed"); // Supabase didn't answer: keep the session, check again next request
+    }
   }
   try {
-    return await route.handler(c, url.pathname.match(route.re));
+    let res = await route.handler(c, url.pathname.match(route.re));
+    if (renewed && res.status < 500 && !res.headers.has("set-cookie")) { // login, logout and resetSessions set their own
+      res = new Response(res.body, res);
+      res.headers.append("Set-Cookie", sessionCookie(renewed));
+    }
+    return res;
   } catch (e) {
     if (e instanceof OpsError) return err(e.message, 400);
     console.error("API error", e);

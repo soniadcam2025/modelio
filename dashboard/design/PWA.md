@@ -91,7 +91,7 @@ time it is opened. The theme button has gone from the Overview header to match t
 **What it is:** a gate on opening the already-signed-in app on this phone.
 
 **What it is not:** a server-side control.
-- The session cookie (HttpOnly, 12 h) is unchanged.
+- The session cookie (HttpOnly, kept 365 days and renewed on use) is unchanged by the lock.
 - Someone with developer access to an unlocked phone could bypass a client-side lock.
 - Clearing the site's data removes both the lock and the session cookie, so that path ends at the normal sign-in.
 - A server-enforced passkey would need new endpoints, which were out of scope.

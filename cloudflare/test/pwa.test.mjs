@@ -196,7 +196,7 @@ test("onboarding: three screens with Boss's fields, a Sign in link, no auto sign
   for (const label of ['"Email id"', '"Enter your Name"', '"Age"', '"Gender"', '"Set Password"']) assert.ok(appJs.includes(`}, ${label})`), label);
   assert.match(appJs, /const OB_GENDERS = \[\["female", "Female"\], \["male", "Male"\], \["other", "Other"\]\];/);
   assert.match(appJs, /min: 18, max: 100/);
-  assert.match(appJs, /if \(withEmail && !message && !notice && !onboarded\(\)\) return renderOnboarding\(\);/, "first visit only, Supabase sign-in only");
+  assert.match(appJs, /if \(withEmail && !message && !notice && !inline && !onboarded\(\)\) return renderOnboarding\(\);/, "first visit only, Supabase sign-in only");
   assert.match(appJs, /form\.append\(signIn\);/, "every onboarding screen links to sign-in");
   assert.match(appJs, /body: JSON\.stringify\(\{ email: ob\.email, name: ob\.name, age: Number\(ob\.age\), gender: ob\.gender, password: pw\.value \}\)/);
   const ob = appJs.slice(appJs.indexOf("// ---------- Onboarding"), appJs.indexOf("// Sign-in screen frame"));

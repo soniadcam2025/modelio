@@ -100,9 +100,15 @@ test("Supabase Auth login requires an admin flag set by the service key", async 
     const e = env({ AUTH_MODE: "supabase", SUPABASE_URL: "https://p.supabase.co" });
     const h = await (await worker.fetch(req("/api/health"), e)).json();
     assert.equal(h.auth, "supabase");
-    assert.equal((await worker.fetch(req("/api/login", { method: "POST", body: { password: PASSWORD } }), e)).status, 401);
-    assert.equal((await worker.fetch(req("/api/login", { method: "POST", body: { email: "member@example.com", password: "member-password-1" } }), e)).status, 401);
-    assert.equal((await worker.fetch(req("/api/login", { method: "POST", body: { email: "owner@example.com", password: "nope" } }), e)).status, 401);
+    // Every failed sign-in gets the same answer, whatever was wrong; none of them makes a Supabase call other than the password grant.
+    const refused = async (body) => {
+      const r = await worker.fetch(req("/api/login", { method: "POST", body }), e);
+      assert.equal(r.status, 401);
+      assert.deepEqual(await r.json(), { detail: "Incorrect email, user ID or password." });
+    };
+    await refused({ password: PASSWORD });
+    await refused({ email: "member@example.com", password: "member-password-1" });
+    await refused({ email: "owner@example.com", password: "nope" });
     const s = await login(e, { email: "Owner@Example.com", password: "right-password-1" });
     assert.equal((await worker.fetch(req("/api/me", s), e)).status, 200);
     const audit = (await e.DB.prepare("SELECT actor FROM audit_log WHERE action='login'").all()).results;

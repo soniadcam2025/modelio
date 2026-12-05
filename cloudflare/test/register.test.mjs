@@ -265,7 +265,10 @@ test("sessions from before binding keep working, but manage the account only whi
   st.add("u-owner", "boss@mailbox.io", "Boss-pass-1", true, "2026-11-01T00:00:00Z");
   await withWorld(st, async () => {
     const sessions = new Sessions(SECRET, e.__pg);
-    const legacy = await sessions.issue();
+    // issue() now returns a v2 token, so the pre-binding "<expiry>.<nonce>.<sig>" token is built by hand, as the old code did.
+    const hmac = async (m) => [...new Uint8Array(await crypto.subtle.sign("HMAC", await crypto.subtle.importKey("raw", new TextEncoder().encode(SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]), new TextEncoder().encode(m)))].map((x) => x.toString(16).padStart(2, "0")).join("");
+    const unsigned = `${Math.floor(Date.now() / 1000) + 3600}.prebindingnonce`;
+    const legacy = `${unsigned}.${await hmac(unsigned)}`;
     assert.equal(legacy.split(".").length, 3);
     const s = { cookie: `sb_session=${legacy}`, csrf: await sessions.csrfFor(legacy) };
     assert.equal((await call(e, "/api/me", { s })).status, 200, "no lock-out after the upgrade");
@@ -276,9 +279,10 @@ test("sessions from before binding keep working, but manage the account only whi
     const bound = (await login(e, "model@inbox.io", "Model-pass-1")).cookie;
     const [name, token] = bound.split("=");
     const p = token.split(".");
-    assert.equal(p.length, 4);
-    assert.equal(p[2], "u-model");
-    const forged = [p[0], p[1], "u-owner", p[3]].join(".");
+    assert.equal(p.length, 6, "v2: v2.<iat>.<expiry>.<nonce>.<uid>.<sig>");
+    assert.equal(p[0], "v2");
+    assert.equal(p[4], "u-model");
+    const forged = [p[0], p[1], p[2], p[3], "u-owner", p[5]].join(".");
     assert.equal((await call(e, "/api/me", { cookie: `${name}=${forged}` })).status, 401, "the user id is signed");
   });
 });
