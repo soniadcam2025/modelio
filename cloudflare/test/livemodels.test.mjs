@@ -416,7 +416,7 @@ const cssSrc = readFileSync(new URL("dashboard/design/styles.css", root), "utf8"
 
 test("Live Cam Setup is its own Menu row with an icon tile, a page, and every control Boss listed", () => {
   assert.match(appSrc, /\["livecam", "Live Cam Setup", pageLiveCam\]/);
-  assert.match(appSrc, /\["Live cam", \["livecam"\]\],\n\s+\["System"/, "its own row, just above System");
+  assert.match(appSrc, /\["Live cam", \["livecam", "modelprofile"\]\],\n\s+\["System"/, "its own row, just above System");
   assert.match(appSrc, /livecam: "livecam"/);
   for (const t of ['"Live cards"', '"Country"', '"Category"', '"Show my Card"', '"Your model username"', '"/api/live-cam-setup"', "opts.counts.map", "opts.categories.map"]) assert.ok(appSrc.includes(t), t);
   assert.match(appSrc, /api\("\/api\/live-models\/featured"\)/);

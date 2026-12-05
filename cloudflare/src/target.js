@@ -26,10 +26,34 @@ export class TargetError extends Error {}
 
 // Stored shape: { all: number|null, current: { month: "YYYY-MM", tokens } | null }. A "current" entry from an earlier
 // month is ignored, so it behaves as unset the moment the month changes (no cron or cleanup needed).
+// IST calendar date parts (year, 1-based month, day of month) for a unix timestamp.
+export function istDateParts(unixSeconds) {
+  const d = new Date((Number(unixSeconds) + IST_OFFSET_SECONDS) * 1000);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+}
+export function daysInIstMonth(unixSeconds) {
+  const { year, month } = istDateParts(unixSeconds);
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+// Fixed daily figure for the month: monthly target divided by working days, rounded up to a whole token.
+export function dailyTokens(tokens, workingDays) {
+  if (!Number.isInteger(tokens) || tokens < 1 || !Number.isInteger(workingDays) || workingDays < 1) return null;
+  return Math.ceil(tokens / workingDays);
+}
+// Remaining working days when we only know a count, not which days: assume any remaining calendar day
+// (including today) can still be a working day, but never more than the working-days setting.
+export function remainingWorkingDays(unixSeconds, workingDays) {
+  if (!Number.isInteger(workingDays) || workingDays < 1) return null;
+  const left = daysInIstMonth(unixSeconds) - istDateParts(unixSeconds).day + 1;
+  return Math.max(1, Math.min(workingDays, left));
+}
+
 export function normalize(v) {
   const ok = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_TARGET_TOKENS;
   const cur = v && v.current && /^\d{4}-\d{2}$/.test(v.current.month || "") && ok(v.current.tokens) ? { month: v.current.month, tokens: v.current.tokens } : null;
-  return { all: v && ok(v.all) ? v.all : null, current: cur };
+  const work = v && v.work && /^\d{4}-\d{2}$/.test(v.work.month || "") && Number.isInteger(v.work.days) && v.work.days >= 1
+    ? { month: v.work.month, days: v.work.days } : null;
+  return { all: v && ok(v.all) ? v.all : null, current: cur, work, daily_enabled: !!(v && v.daily_enabled === true) };
 }
 
 // What applies to the month containing `unixSeconds`: this month's own target wins, else the all-months target, else unset.
@@ -42,10 +66,17 @@ export function resolveTarget(stored, unixSeconds) {
 
 // Apply a save. "all" sets the every-month value and drops a this-month override so it takes effect now;
 // "current" sets only this month and leaves any all-months value for the other months.
-export function applyTarget(stored, { tokens, scope }, unixSeconds) {
+export function applyTarget(stored, patch, unixSeconds) {
   const s = normalize(stored);
-  if (scope === "all") return { all: tokens, current: null };
-  return { all: s.all, current: { month: monthKey(unixSeconds), tokens } };
+  const { tokens, scope } = patch;
+  let next = { all: s.all, current: s.current, work: s.work, daily_enabled: s.daily_enabled };
+  if (scope === "all") next = { ...next, all: tokens, current: null };
+  else if (scope === "current") next = { ...next, all: s.all, current: { month: monthKey(unixSeconds), tokens } };
+  if (Object.prototype.hasOwnProperty.call(patch, "working_days")) {
+    next.work = patch.working_days == null ? null : { month: monthKey(unixSeconds), days: patch.working_days };
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, "daily_enabled")) next.daily_enabled = patch.daily_enabled === true;
+  return next;
 }
 
 // The UTC window of the IST calendar month that contains `unixSeconds`, in the "YYYY-MM-DDTHH:mm:ssZ" form the Studio
@@ -60,4 +91,58 @@ export function istMonthUtcRange(unixSeconds, { toNow = false } = {}) {
   const endUnix = Date.UTC(y, m + 1, 1) / 1000 - IST_OFFSET_SECONDS - 1;
   const toUnix = toNow ? Math.min(now, endUnix) : endUnix;
   return { month: monthKey(now), timezone: TARGET_TZ, from: isoZ(fromUnix), to: isoZ(toUnix), fromUnix, toUnix };
+}
+
+// POST body for the Model Profile Setup page: the existing tokens + scope, plus optional working days and the daily switch.
+// A tokens-only body (the previous client) is still valid and leaves working days / the switch as they were.
+export function parseTargetBody(b, daysInMonth) {
+  const out = parseTarget(b);
+  const src = b && typeof b === "object" ? b : {};
+  if (Object.prototype.hasOwnProperty.call(src, "working_days")) {
+    if (src.working_days === null || src.working_days === "") out.working_days = null;
+    else {
+      const raw = typeof src.working_days === "string" ? Number(src.working_days.trim()) : src.working_days;
+      const max = Number.isInteger(daysInMonth) && daysInMonth >= 1 ? daysInMonth : 31;
+      if (!Number.isInteger(raw) || raw < 1 || raw > max)
+        throw new TargetError(`Working days must be a whole number from 1 to ${max} (days in this month, IST).`);
+      out.working_days = raw;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(src, "daily_enabled")) out.daily_enabled = src.daily_enabled === true;
+  return out;
+}
+
+// API shape for the home card and Model Profile Setup. Working days belong to the current IST month only
+// (like a "current" target): last month's count does not carry over.
+export function targetOut(stored, unixSeconds) {
+  const base = resolveTarget(stored, unixSeconds);
+  const s = normalize(stored);
+  const days = daysInIstMonth(unixSeconds);
+  const month = monthKey(unixSeconds);
+  const work = s.work && s.work.month === month && s.work.days >= 1 && s.work.days <= days ? s.work.days : null;
+  const daily_enabled = s.daily_enabled;
+  if (daily_enabled && !work) {
+    // Switch can stay on in storage, but the daily figure is hidden until they set this month's working days.
+  }
+  const daily = daily_enabled && base.tokens && work ? dailyTokens(base.tokens, work) : null;
+  const remDays = daily_enabled && work ? remainingWorkingDays(unixSeconds, work) : null;
+  return {
+    ...base,
+    working_days: work,
+    days_in_month: days,
+    day_of_month: istDateParts(unixSeconds).day,
+    daily_enabled,
+    daily_tokens: daily,
+    remaining_working_days: remDays,
+  };
+}
+
+// After a save: daily target on requires a working-days count for this month (and a monthly target, so the figure exists).
+export function assertDailyReady(stored, unixSeconds, patch) {
+  const out = targetOut(applyTarget(stored, patch, unixSeconds), unixSeconds);
+  if (out.daily_enabled && !out.working_days)
+    throw new TargetError("Enter how many days you will work this month to turn Daily target on.");
+  if (out.daily_enabled && !out.tokens)
+    throw new TargetError("Set a monthly target before turning Daily target on.");
+  return out;
 }

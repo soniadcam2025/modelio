@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { hashPassword } from "../src/auth.js";
 import worker from "../src/index.js";
-import { applyTarget, monthKey, parseTarget, resolveTarget, TARGET_TZ, TargetError } from "../src/target.js";
+import { applyTarget, daysInIstMonth, dailyTokens, monthKey, parseTarget, parseTargetBody, remainingWorkingDays, resolveTarget, targetOut, TARGET_TZ, TargetError } from "../src/target.js";
 import { makeD1 } from "./d1shim.mjs";
 
 const PASSWORD = "staging-password-123";
@@ -89,7 +89,9 @@ test("monthly target routes need a session and CSRF, save per admin, never store
 
   const rows = (await e.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'monthly_target%'").all()).results;
   assert.equal(rows.length, 1);
-  assert.deepEqual(Object.keys(JSON.parse(rows[0].value)).sort(), ["all", "current"]);
+  assert.deepEqual(Object.keys(JSON.parse(rows[0].value)).sort(), ["all", "current", "daily_enabled", "work"]);
+  assert.equal(JSON.parse(rows[0].value).daily_enabled, false);
+  assert.equal(JSON.parse(rows[0].value).work, null);
 });
 
 test("a stored current-month target from an earlier month reads as unset", async () => {
@@ -110,6 +112,82 @@ test("frontend: Set Target when unset, Current month / All months form, existing
   for (const t of ['"Set Target"', '"Current month"', '"All months"', '"Monthly target"', '"/api/monthly-target"', "remaining`", '"At a glance"']) assert.ok(appJs.includes(t), t);
   assert.equal(/Set your target|target-overlay/.test(appJs), false, "no red-border overlay");
   assert.equal(/stripchat\.com|API-Key|STRIPCHAT_STUDIO_API_KEY/.test(appJs), false);
+});
+
+test("daily target is monthly / working days rounded up; working days are this IST month only", () => {
+  assert.equal(daysInIstMonth(ts("2026-12-05T10:00:00+05:30")), 31);
+  assert.equal(daysInIstMonth(ts("2027-02-01T00:00:00+05:30")), 28);
+  assert.equal(dailyTokens(65000, 22), 2955, "65000 / 22 rounded up");
+  assert.equal(dailyTokens(65000, 21), 3096);
+  assert.equal(dailyTokens(100, 10), 10);
+  const mid = ts("2026-12-20T10:00:00+05:30"); // day 20, 12 days left including today
+  assert.equal(remainingWorkingDays(mid, 22), 12);
+  assert.equal(remainingWorkingDays(mid, 5), 5);
+  const dec = ts("2026-12-05T10:00:00+05:30"), jan = ts("2027-01-01T00:00:01+05:30");
+  const stored = applyTarget(null, { tokens: 65000, scope: "all", working_days: 22, daily_enabled: true }, dec);
+  const out = targetOut(stored, dec);
+  assert.equal(out.tokens, 65000);
+  assert.equal(out.working_days, 22);
+  assert.equal(out.daily_enabled, true);
+  assert.equal(out.daily_tokens, 2955);
+  assert.equal(out.days_in_month, 31);
+  const later = targetOut(stored, jan);
+  assert.equal(later.tokens, 65000, "all-months target carries over");
+  assert.equal(later.working_days, null, "December's working days do not apply in January");
+  assert.equal(later.daily_tokens, null, "no daily figure without this month's working days");
+  assert.equal(later.daily_enabled, true, "the switch itself is remembered");
+  assert.throws(() => parseTargetBody({ tokens: 100, scope: "all", working_days: 0 }, 31), TargetError);
+  assert.throws(() => parseTargetBody({ tokens: 100, scope: "all", working_days: 32 }, 31), TargetError);
+  assert.deepEqual(parseTargetBody({ tokens: 100, scope: "all", working_days: "15", daily_enabled: true }, 31).working_days, 15);
+});
+
+test("POST /api/monthly-target stores working days and the daily switch alongside the target, and audits model_profile_setup", async () => {
+  const e = env();
+  const s = await login(e);
+  const bad = await call(e, s, "/api/monthly-target", { method: "POST", body: { tokens: 65000, scope: "current", working_days: 22, daily_enabled: true } });
+  // December 2026 has 31 days; 22 is fine. If the test clock is another month this still works as long as days>=22.
+  const first = await (await call(e, s, "/api/monthly-target", { method: "POST", body: { tokens: 65000, scope: "current", working_days: 22, daily_enabled: true } })).json();
+  if (first.error) { assert.equal(first.error, undefined, JSON.stringify(first)); }
+  assert.equal(first.tokens, 65000);
+  assert.equal(first.working_days, 22);
+  assert.equal(first.daily_enabled, true);
+  assert.equal(first.daily_tokens, dailyTokens(65000, 22));
+  const row = await e.DB.prepare("SELECT key, value FROM settings WHERE key LIKE 'monthly_target%'").first();
+  const stored = JSON.parse(row.value);
+  assert.equal(stored.work.days, 22);
+  assert.equal(stored.daily_enabled, true);
+  assert.match(stored.work.month, /^\d{4}-\d{2}$/);
+  const audit = (await (await call(e, s, "/api/audit")).json()).map((a) => a.action);
+  assert.ok(audit.includes("monthly_target"));
+  assert.ok(audit.includes("model_profile_setup"));
+
+  assert.equal((await call(e, s, "/api/monthly-target", { method: "POST", body: { tokens: 65000, scope: "current", working_days: null, daily_enabled: true } })).status, 400, "daily on without working days is refused");
+  const e2 = env();
+  const s2 = await login(e2);
+  assert.equal((await call(e2, s2, "/api/monthly-target", { method: "POST", body: { tokens: 65000, scope: "current", daily_enabled: true } })).status, 400, "a first save cannot turn Daily target on with no working days");
+  const off = await (await call(e, s, "/api/monthly-target", { method: "POST", body: { tokens: 65000, scope: "current", working_days: 22, daily_enabled: false } })).json();
+  assert.equal(off.daily_enabled, false);
+  assert.equal(off.daily_tokens, null);
+  assert.equal(off.working_days, 22, "working days stay saved when the switch is off");
+});
+
+test("Model Profile Setup is a Live cam row; both home Change links are gone; Daily Target pill is on the card when on", () => {
+  const root = new URL("../../", import.meta.url);
+  const appJs = readFileSync(new URL("dashboard/design/app.js", root), "utf8");
+  const css = readFileSync(new URL("dashboard/design/styles.css", root), "utf8");
+  assert.match(appJs, /\["modelprofile", "Model Profile Setup", pageModelProfile\]/);
+  assert.match(appJs, /\["Live cam", \["livecam", "modelprofile"\]\]/);
+  assert.match(appJs, /modelprofile: "person"/);
+  assert.match(appJs, /setGuardHook\(\{ isDirty: dirty, save \}\)/);
+  for (const s of ['"Working days this month"', '"Daily target"', '"Verify and continue"', '"Current month"', '"All months"', "ceilDaily"]) {
+    assert.ok(appJs.includes(s), s);
+  }
+  assert.equal(appJs.includes('onChange: () => openOverlay("form")'), false, "no Change on the handle chip");
+  assert.equal(/onclick: openForm }, "Change"/.test(appJs), false, "no Change on the monthly target card");
+  assert.match(appJs, /location\.hash = "#modelprofile"/);
+  assert.match(appJs, /Daily Target · \$\{num\(target\.daily_tokens\)\}/);
+  assert.match(css, /\.tgt-daily-pill\{/);
+  assert.match(css, /\.tgt-hint\{[^}]*text-align:center/);
 });
 
 test("bottom bar: icons only (labels kept as aria-label), four tabs, floating inset rounded bar, safe-area aware", () => {
