@@ -2,6 +2,7 @@
 // Text is inserted with textContent (never innerHTML). A narrow viewport uses the phone shell.
 
 import { createLiveViewer } from "./liveviewer.js";
+import { splitVcBookings, vcBookingPhase } from "./vcbookings.js";
 
 const state = { csrf: null, user: null, badges: {}, caps: null, menu: false, vcOnline: false, workerOk: false, workerKnown: false, page: "overview", clockTimer: null };
 const targetName = (t, short = false) => t === "vip" ? (short ? "VIP" : "VIP channel") : t === "group" ? (short ? "Group" : "Free group") : t === "public" ? (short ? "Public" : "Public channel") : String(t || "").replace("chat:", "");
@@ -987,6 +988,34 @@ function leaveModal(g) {
     document.body.append(bg);
     document.addEventListener("keydown", onKey, true);
     (save || keep).focus();
+  });
+}
+// Shared glass confirm (same look as the unsaved-changes dialog). Resolves true if confirmed.
+function confirmModal({ title, body, confirmLabel = "OK", danger = false } = {}) {
+  return new Promise((resolve) => {
+    if (document.querySelector(".guard-bg")) return resolve(false);
+    const prev = document.activeElement;
+    const done = (v) => { bg.remove(); document.removeEventListener("keydown", onKey, true); try { prev?.focus?.(); } catch { /* ignore */ } resolve(v); };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); done(false); return; }
+      if (e.key !== "Tab") return;
+      const list = [...bg.querySelectorAll("button")].filter((el) => !el.disabled);
+      if (!list.length) return;
+      const i = list.indexOf(document.activeElement);
+      const next = e.shiftKey ? (i <= 0 ? list.length - 1 : i - 1) : (i === list.length - 1 || i < 0 ? 0 : i + 1);
+      e.preventDefault();
+      list[next].focus();
+    };
+    const ok = h("button", { type: "button", class: "btn " + (danger ? "btn-danger" : "btn-gold"), onclick: () => done(true) }, confirmLabel);
+    const cancel = h("button", { type: "button", class: "btn guard-keep", onclick: () => done(false) }, "Cancel");
+    const bg = h("div", { class: "guard-bg", onclick: (e) => { if (e.target === bg) done(false); } },
+      h("div", { class: "guard-modal", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "confirm-h", "aria-describedby": "confirm-p" },
+        h("h2", { id: "confirm-h", class: "guard-h" }, title),
+        h("p", { id: "confirm-p", class: "guard-p" }, body),
+        h("div", { class: "guard-actions" }, ok, cancel)));
+    document.body.append(bg);
+    document.addEventListener("keydown", onKey, true);
+    cancel.focus();
   });
 }
 // Runs `proceed` straight away when nothing is unsaved; otherwise asks first.
@@ -3050,64 +3079,98 @@ async function pageVideoCalls(main) {
     const h12 = hr % 12 || 12;
     return `${h12}${min ? ":" + String(min).padStart(2, "0") : ""}${hr < 12 ? "am" : "pm"} IST`;
   };
+  const STATUS_TEXT = "Offline, the video-call bot takes no bookings and refuses a payment that is already open. Switching Online from off to on posts one invite straight away to each destination that is already ticked, and starts a 3-hour auto-off. If you leave it on, it turns itself off after 3 hours. Once that schedule is active, repeats are counted from the switch-on time, not from First time. If you save a newly ticked destination within 30 minutes of turning Online on, that destination also gets the first invite on the next check inside that window. Switching it off stops further invites. This switch starts off.";
+  const WEBHOOK_TEXT = "Register the video-call bot's webhook after both secrets are set. This does not change the main bot.";
+  const PROMO_TEXT_A = "The main bot can post this to the public channel, the VIP channel, and the free group. Each switch starts off, so nothing is posted until you turn one on. Stars are not charged in the post: each price button opens a private chat with the video-call bot, which sends the invoice there. Those buttons come from the price presets, for example 10⭐️/10minutes😊. A stored button label is not used on the post.";
+  const PROMO_TEXT_B = "After Online is switched on, photos come from the R2 folder named exactly auto VC and are sent as spoilers. Consecutive invites rotate, so the same image is not repeated when more than one photo is available. If that folder has no photo, a video in auto VC is used as a spoiler. If it has neither, the only fallback is a photo directly in public, public/photos, or public/auto-post — never VIP, paid, drafts, archive, or group. Each of those Online-schedule invites is deleted after 15 minutes.";
+  const statusInfo = infoControl("Status", STATUS_TEXT);
+  const webhookInfo = infoControl("Webhook", WEBHOOK_TEXT);
+  const promoInfo = infoControl("Promo post", PROMO_TEXT_A, PROMO_TEXT_B);
+  const nowSec = Date.now() / 1000;
+  const { current, past } = splitVcBookings(book.bookings || [], nowSec);
+  const fanName = (r) => `${r.first_name || "Fan"} ${r.username ? "@" + r.username : ""}`.trim();
+  const refundBooking = async (r) => {
+    const started = r.started_at != null && r.started_at !== "";
+    const state = started ? "This call has already started." : "This call has not started.";
+    if (!await confirmModal({ title: "Refund this Stars payment?", body: state, confirmLabel: "Refund", danger: true })) return;
+    if (await act(() => api(`/api/videocall/bookings/${r.id}/refund`, { method: "POST", body: {} }), "Refunded")) route();
+  };
+  const bookingActs = (r) => h("div", { class: "row acts" },
+    r.status === "paid" && r.slot_start ? h("a", { class: "btn bk-act", href: `/api/videocall/bookings/${r.id}/host`, target: "_blank", rel: "noreferrer" }, "Join") : null,
+    r.status === "refunded" ? null : h("button", { type: "button", class: "btn btn-danger bk-act", onclick: () => refundBooking(r) }, "Refund"));
+  const bookingCard = (r) => {
+    const phase = vcBookingPhase(r, nowSec) || "upcoming";
+    const tag = phase === "ongoing" ? "Ongoing" : "Upcoming";
+    return h("div", { class: "li vc-now " + (phase === "ongoing" ? "is-live" : "is-next") },
+      h("div", { class: "vc-now-top" }, h("span", { class: "vc-now-tag" }, tag)),
+      h("div", { class: "row between" }, h("span", { class: "k" }, "When"), h("span", {}, when(r.created_at))),
+      h("div", { class: "row between" }, h("span", { class: "k" }, "Fan"), h("span", {}, fanName(r))),
+      h("div", { class: "row between" }, h("span", { class: "k" }, "Minutes"), h("span", {}, r.minutes ?? "—")),
+      h("div", { class: "row between" }, h("span", { class: "k" }, "Stars"), h("span", {}, r.stars ?? "—")),
+      h("div", { class: "row between" }, h("span", { class: "k" }, "Slot"), h("span", {}, slotLabel(r.slot_start))),
+      h("div", { class: "row between" }, h("span", { class: "k" }, "Lock end"), h("span", {}, slotLabel(r.lock_end))),
+      h("div", { class: "row between" }, h("span", { class: "k" }, "Status"), h("span", {}, chip(r.status, r.status))),
+      h("div", { class: "acts" }, bookingActs(r)));
+  };
+  const bookingsTable = (rows) => {
+    if (!rows.length) return null;
+    return h("div", { class: "bk-wrap" }, h("table", { class: "bk-tbl" },
+      h("thead", {}, h("tr", {},
+        h("th", {}, "When"), h("th", {}, "Fan"), h("th", { class: "num" }, "Min"), h("th", { class: "num" }, "⭐"),
+        h("th", {}, "Slot"), h("th", {}, "Status"), h("th", {}, ""))),
+      h("tbody", {}, rows.map((r) => h("tr", {},
+        h("td", {}, when(r.created_at)),
+        h("td", { class: "clip" }, fanName(r)),
+        h("td", { class: "num" }, r.minutes ?? "—"),
+        h("td", { class: "num" }, r.stars ?? "—"),
+        h("td", {}, slotLabel(r.slot_start)),
+        h("td", {}, chip(r.status, r.status)),
+        h("td", { class: "bk-actions" }, bookingActs(r)))))));
+  };
   put(main,
     head("Video calls", "Paid 1-on-1 calls on @ShakhiraVideoCallBot. The call link is sent only in that bot's private chat."),
     h("section", { class: "card vc-hero" },
-      isPhone() ? h("p", { class: "eyebrow" }, "Status") : null,
-      h("h2", { class: isPhone() ? "ph-hide" : "" }, "Online"),
-      h("div", { class: "toggle-row" }, h("div", {}, h("div", { class: "disp vc-word" }, cfg.online ? "Online now" : "Offline"), isPhone() ? null : h("div", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open. Switching Online from off to on posts one invite straight away to each destination that is already ticked, and starts a 3-hour auto-off. If you leave it on, it turns itself off after 3 hours. Once that schedule is active, repeats are counted from the switch-on time, not from First time. If you save a newly ticked destination within 30 minutes of turning Online on, that destination also gets the first invite on the next check inside that window. Switching it off stops further invites. This switch starts off.")), online),
+      infoHeading(isPhone() ? "p" : "h2", isPhone() ? "Status" : "Online", statusInfo, isPhone() ? "eyebrow" : ""),
+      statusInfo.panel,
+      h("div", { class: "toggle-row" }, h("div", {}, h("div", { class: "disp vc-word" }, cfg.online ? "Online now" : "Offline")), online),
       isPhone() ? h("div", { class: "statusline" },
         h("span", { class: "ph-pill accent" }, icon("scheduled"), "3-hour auto-off"),
         h("span", { class: "ph-pill accent" }, icon("scheduled"), "Invites deleted after 15 min")) : null,
-      isPhone() ? h("p", { class: "small muted" }, "Offline, the video-call bot takes no bookings and refuses a payment that is already open. Switching Online from off to on posts one invite straight away to each destination that is already ticked, and starts a 3-hour auto-off. If you leave it on, it turns itself off after 3 hours. Once that schedule is active, repeats are counted from the switch-on time, not from First time. If you save a newly ticked destination within 30 minutes of turning Online on, that destination also gets the first invite on the next check inside that window. Switching it off stops further invites. This switch starts off.") : null,
       h("div", { class: "row" },
         chip(cfg.vc_bot_configured ? "posted" : "pending", cfg.vc_bot_configured ? "VC bot token set" : "VC_BOT_TOKEN not set"),
         chip(cfg.webhook_secret_configured ? "posted" : "pending", cfg.webhook_secret_configured ? "Webhook secret set" : "VC_WEBHOOK_SECRET not set"),
         chip(cfg.admin_chat_configured ? "posted" : "pending", cfg.admin_chat_configured ? "Admin chat set" : "ADMIN_CHAT_ID not set"),
         chip(cfg.group_configured ? "posted" : "pending", cfg.group_configured ? "Group chat set" : "GROUP_CHAT_ID not set"),
         chip(cfg.vip_configured ? "posted" : "pending", cfg.vip_configured ? "VIP channel set" : "VIP_CHANNEL_ID not set")),
-      h("p", { class: "small muted" }, "Register the video-call bot's webhook after both secrets are set. This does not change the main bot."),
-      h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/videocall/register-webhook", { method: "POST", body: {} }), "Webhook registered")) route(); } }, "Register video-call webhook")),
+      webhookInfo.panel,
+      h("div", { class: "info-head vc-hook" }, webhookInfo.btn,
+        h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/videocall/register-webhook", { method: "POST", body: {} }), "Webhook registered")) route(); } }, "Register video-call webhook"))),
     h("form", { class: "card", onsubmit: async (e) => { e.preventDefault(); if (await act(() => api("/api/videocall", { method: "PUT", body: saveBody() }), "Saved")) route(); } },
-      h("h2", {}, "Promo post"),
-      h("p", { class: "small muted" }, "The main bot can post this to the public channel, the VIP channel, and the free group. Each switch starts off, so nothing is posted until you turn one on. Stars are not charged in the post: each price button opens a private chat with the video-call bot, which sends the invoice there. Those buttons come from the price presets, for example 10⭐️/10minutes😊. A stored button label is not used on the post."),
-      h("p", { class: "small muted" }, "After Online is switched on, photos come from the R2 folder named exactly auto VC and are sent as spoilers. Consecutive invites rotate, so the same image is not repeated when more than one photo is available. If that folder has no photo, a video in auto VC is used as a spoiler. If it has neither, the only fallback is a photo directly in public, public/photos, or public/auto-post — never VIP, paid, drafts, archive, or group. Each of those Online-schedule invites is deleted after 15 minutes."),
+      infoHeading("h2", "Promo post", promoInfo),
+      promoInfo.panel,
       h("label", { class: "inline field" + (isPhone() ? " ios-switch" : "") }, channel, " Post to the public channel"),
       h("label", { class: "inline field" + (isPhone() ? " ios-switch" : "") }, vip, " Post to the VIP channel"),
       h("label", { class: "inline field" + (isPhone() ? " ios-switch" : "") }, group, " Post to the free group"),
-      field("How often", isPhone() ? h("div", { class: "ph-interval" }, interval, intervalSeg) : interval, "Only every 1 hour, every 4 hours, every 12 hours, or every 24 hours. After Online is switched on, repeats follow this interval from the switch-on time, not from First time."),
-      field("First time (India)", time, "Used for the older clock only, before this Online switch has been used. Switching Online off stops that clock. After Online goes from off to on, repeats start from the switch-on time and this field no longer sets them."),
+      fieldWithInfo("How often", isPhone() ? h("div", { class: "ph-interval" }, interval, intervalSeg) : interval, "Only every 1 hour, every 4 hours, every 12 hours, or every 24 hours. After Online is switched on, repeats follow this interval from the switch-on time, not from First time."),
+      fieldWithInfo("First time (India)", time, "Used for the older clock only, before this Online switch has been used. Switching Online off stops that clock. After Online goes from off to on, repeats start from the switch-on time and this field no longer sets them."),
       field("Text", text),
-      field("Video-call bot username", username, "Leave blank to use VC_BOT_USERNAME, or ShakhiraVideoCallBot. Buttons open this bot, not a personal profile."),
+      fieldWithInfo("Video-call bot username", username, "Leave blank to use VC_BOT_USERNAME, or ShakhiraVideoCallBot. Buttons open this bot, not a personal profile."),
       h("div", { class: "row" }, h("button", { type: "submit" }, "Save promo"),
         h("button", { type: "button", onclick: async () => { if (await act(() => api("/api/videocall/test-post", { method: "POST", body: {} }), "Test post sent")) route(); } }, "Send test post now")),
       h("p", { class: "banner warn vc-test" }, "Send test post now still sends a text message to the public channel, the free group, and the VIP channel, even if those ticks are off. It is not deleted after 15 minutes.")),
     h("form", { class: "card", onsubmit: async (e) => { e.preventDefault(); if (await act(() => api("/api/videocall", { method: "PUT", body: saveBody() }), "Saved")) route(); } },
       h("h2", {}, "Prices (Telegram Stars)"),
-      field("Presets (minutes=stars)", presets, "Example: 10=10, 40=30, 100=90. The promo post gets one button per preset. A typed number that matches a preset uses that price."),
+      fieldWithInfo("Presets (minutes=stars)", presets, "Example: 10=10, 40=30, 100=90. The promo post gets one button per preset. A typed number that matches a preset uses that price."),
       h("div", { class: "grid two" }, field("Shortest Other call (minutes)", min), field("Longest Other call (minutes)", max)),
       field("Other: Stars per minute", rate, "Used when the number is not one of the presets."),
       h("button", { type: "submit" }, "Save prices")),
     h("section", { class: "card" }, h("h2", {}, "Bookings"),
       h("p", {}, `${t.paid_count || 0} paid · ${t.stars_paid || 0} ⭐ · ${t.minutes_paid || 0} min · ${t.refunded_count || 0} refunded`),
-      table([
-        { label: "When", render: (r) => when(r.created_at) },
-        { label: "Fan", render: (r) => `${r.first_name || "Fan"} ${r.username ? "@" + r.username : ""}`.trim() },
-        { label: "Minutes", key: "minutes" },
-        { label: "Stars", key: "stars" },
-        { label: "Slot", render: (r) => slotLabel(r.slot_start) },
-        { label: "Lock end", render: (r) => slotLabel(r.lock_end) },
-        { label: "Status", render: (r) => chip(r.status, r.status) },
-        { label: "", render: (r) => h("div", { class: "row" },
-          r.status === "paid" && r.slot_start ? h("a", { href: `/api/videocall/bookings/${r.id}/host`, target: "_blank", rel: "noreferrer" }, "Join") : null,
-          r.status === "refunded" ? null : h("button", { type: "button", class: "link danger", onclick: async () => {
-            const started = r.started_at != null && r.started_at !== "";
-            const state = started ? "This call has already started." : "This call has not started.";
-            if (!confirm(`${state} Refund this Stars payment?`)) return;
-            if (await act(() => api(`/api/videocall/bookings/${r.id}/refund`, { method: "POST", body: {} }), "Refunded")) route();
-          } }, "Refund")) },
-      ], book.bookings || [], { empty: "No video-call bookings yet" })));
+      !current.length && !past.length ? h("p", { class: "empty" }, "No video-call bookings yet") : null,
+      ...current.map(bookingCard),
+      past.length ? bookingsTable(past) : null));
 }
+
 
 async function pageAutomation(main) {
   const a = await api("/api/automation");
