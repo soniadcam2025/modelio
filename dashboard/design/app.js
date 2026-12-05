@@ -1064,8 +1064,11 @@ function monthlyTargetCard({ onRetry } = {}) {
     const label = known
       ? `Daily ${shown} of ${num(target.daily_tokens)} tokens`
       : `Daily target ${num(target.daily_tokens)} tokens, earnings unavailable`;
+    // Width is set via the CSSOM (style.width), not a style="" attribute: CSP is style-src 'self'.
+    const fillEl = h("span", { class: "tgt-daily-fill", "aria-hidden": "true" });
+    fillEl.style.width = `${fill}%`;
     return h("span", { class: "tgt-daily-pill", "aria-label": label },
-      h("span", { class: "tgt-daily-fill", style: `width:${fill}%`, "aria-hidden": "true" }),
+      fillEl,
       h("span", { class: "tgt-daily-text" }, h("small", {}, "Daily"), ` ${shown}/${num(target.daily_tokens)} tk`));
   };
   const eyebrow = (...extra) => h("div", { class: "tgt-top" }, h("p", { class: "eyebrow", id: "tgt-h" }, "Monthly target"), ...extra);

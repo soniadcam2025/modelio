@@ -190,6 +190,8 @@ test("Model Profile Setup is a Live cam row; both home Change links are gone; Da
   assert.match(appJs, /\$\{shown\}\/\$\{num\(target\.daily_tokens\)\} tk/);
   assert.match(appJs, /tcard\.setDailyEarnings\(r\.daily_earnings/);
   assert.match(appJs, /eyebrow\(dailyPill\(\)\)/);
+  assert.match(appJs, /fillEl\.style\.width = `\$\{fill\}%`/);
+  assert.equal(/tgt-daily-fill", style:/.test(appJs), false, "no inline style attribute (CSP style-src self)");
   assert.match(css, /\.tgt-daily-pill\{/);
   assert.match(css, /linear-gradient\(135deg,rgba\(255,255,255,\.30\)/);
   assert.match(css, /linear-gradient\(90deg,rgb\(139,0,0\)/);
