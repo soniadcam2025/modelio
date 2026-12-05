@@ -1,5 +1,7 @@
 # Shakhira admin on Cloudflare (staging)
 
+Production is Worker `shakhira-admin` at https://tg.lovcamx.online/. Do not run `wrangler deploy` or `npm run deploy:production` against it. See [docs/CREDENTIALS.md](../docs/CREDENTIALS.md) and [SUPPORT.md](../SUPPORT.md).
+
 The admin dashboard and send-only automation, ported to a **separate** Cloudflare Worker
 (`shakhira-admin-staging`) with its own D1 database (`shakhira-staging`). The dashboard frontend is
 shared with the Python version (`dashboard/static`).

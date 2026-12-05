@@ -31,7 +31,7 @@ The browser only calls this app's Worker (signed-in session + CSRF, like every `
 | --- | --- |
 | `GET /api/model-setup` | Saved setup for the signed-in admin (model + studio usernames only) and whether the key is configured. |
 | `POST /api/model-setup` | Checks the model with Stripchat, saves the two usernames on a match, returns the figures. |
-| `GET /api/model-stats` | Live figures for the saved model, plus this month's earnings (`monthly_earnings`, see below). |
+| `GET /api/model-stats` | Live figures for the saved model, plus this month's earnings (`monthly_earnings`) and today's earnings (`daily_earnings`, see below). Pass `?fresh=1` to skip the short daily cache (used by a double-tap on the Monthly Target card). |
 
 The Worker calls `GET https://stripchat.com/api/stats/model-stats/v1/studios/username/{studio}/models?usernames={model}`
 with the `API-Key` header from the Worker secret **`STRIPCHAT_STUDIO_API_KEY`** (`wrangler secret put
@@ -52,6 +52,27 @@ for the IST calendar month so far (1st 00:00 IST = previous day 18:30:00Z, throu
 `monthly_earnings: null` and the card shows `— / target tokens` with a message and Retry (never a made-up 0, never the
 lifetime tokens). Code: `istMonthUtcRange` in `cloudflare/src/target.js`, `fetchMonthlyEarnings` in `cloudflare/src/stripchat.js`.
 
+**Today's earnings and the Daily target pill.** The same models-earnings endpoint is read for the current target day (05:30 IST to 05:29:59 IST the next morning, which is one UTC calendar day; `cloudflare/src/daily.js`). `GET /api/model-stats` returns `daily_earnings` (null on failure, never a made-up 0), `daily_earnings_error` and the period. When Daily target is on, the Home card shows a liquid-glass pill that fills with a moving red-to-yellow gradient as today's tokens come in, and is fully covered at 100% (PR #58).
+
+**Header clock (PR #61).** The time sits in the centre of the top bar, between the brand and Menu, as `HH:MM:SS IST` with `D MON YYYY` under it, ticking every second.
+
+**Monthly Target refresh (PR #61).** A double-tap (or double-click) on the Monthly Target card calls `GET /api/model-stats?fresh=1`, shows a short shimmer and an "Updated" toast, and refreshes both this month's achievement and today's earnings.
+
+**Sticky top bar and live cam viewer (PRs #59–#60).** After Load more, the Home top bar stays visible. Tapping a live card opens a full-screen viewer (`dashboard/design/liveviewer.js`): stats, name, Next, mute, and a liquid-glass volume slider under the speaker. The stream plays in a Stripcash Player iframe (`https://creative.whitetrafsa.com`); nothing is downloaded or rehosted. Mute/unmute and the last volume are remembered. On some iPhones Safari may only honour mute/unmute, not the exact loudness.
+
+**Live Cam Setup (PRs #52, #63).** Menu → Live cam. Per-admin settings in `livecam:<userId>`: card count (10, 20 or 30), countries, **genders** (Female, Couple, Male, Trans), categories, and Show my Card. Factory defaults (Reset to defaults): 10 cards, Any country, Female, and Blowjob, Deepthroat, Mobile, Dildo or vibrator. Applied by `GET /api/live-models`.
+
+**Create post (PR #62).** Back button, Photo as the default type, a Blur as spoiler toggle in Media for photos, videos and GIFs (stored as `options_json` `{ "has_spoiler": true }`), Cancel beside Publish now (returns to Home), and a modern centred leave-modal if there are unsaved changes.
+
+**Video calls screen (PR #64).** Long help text sits behind ⓘ icons. Ongoing or upcoming bookings stay as cards; the rest are a compact table.
+
+**Media (PR #65).** A Storage title on the left and an ⓘ on the right hold the private-storage note. The capacity line, search and the rest of the page are unchanged.
+
+**Account: Sign in with username (PR #66).** Menu → Account & security. A switch that fills in the cam model username when one is saved, or asks for a new one and checks it is not taken (`GET`/`PUT /api/account/username`, `GET /api/account/username/available`). Uses the same `loginid:` / `loginidx:` settings keys as owner-issued Sign-in IDs.
+
+**Scheduled posts (PR #67).** Full-width status filter chips and a sortable, filterable table, including the Uncertain status (a send started and the worker stopped mid-way). Notification toggles and Test live under Menu → Notifications → Alerts.
+
+
 ## Fit, safe areas and the bottom bar
 
 - The phone shell is fluid (100% of the viewport, never a fixed 390px frame). `#app` and `.shell-phone` use
@@ -60,8 +81,8 @@ lifetime tokens). Code: `istMonthUtcRange` in `cloudflare/src/target.js`, `fetch
   on screen. Left and right padding include `env(safe-area-inset-left/right)`.
 - The header sits below the phone status bar: `viewport-fit=cover`, `apple-mobile-web-app-status-bar-style` is
   `black-translucent`, and `.phone-top` padding-top is `12px + env(safe-area-inset-top, 0px)` so the system clock stays
-  visible. The **MODELIO** wordmark keeps its font, size and place, with a looping shimmer (disabled when
-  `prefers-reduced-motion` is set). The **Menu** pill is unchanged.
+  visible. The **MODELIO** wordmark keeps its font and size, with a looping shimmer (disabled when
+  `prefers-reduced-motion` is set). The clock is centred between the brand and the unchanged **Menu** pill (PR #61).
 - **Model / Telegram** tabs centre their icon and label.
 - The bottom bar is a floating inset rounded bar (20px corners, not full width) with four icon-only buttons, in order:
   Overview (home), Create, Video calls, Media. The active button sits in a rounded-square gold tile. Dock icons are

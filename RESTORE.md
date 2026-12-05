@@ -2,6 +2,8 @@
 
 How to rebuild the Shakhira admin Worker and video-call setup if the Worker, the database, or a binding is deleted.
 
+A full names-only credentials and rebuild guide (all 27 bindings, GitHub Actions secrets, VAPID rotation, deploy `PUT`) is in [docs/CREDENTIALS.md](docs/CREDENTIALS.md).
+
 ## Secrets must never be committed
 
 This file names connections and **where the live value is kept**. It does **not** contain secret values, and you must not add any.
@@ -11,6 +13,7 @@ Do not put any of the following in git, in a pull request, in a repo file, in a 
 - Supabase secret / service keys
 - Cloudflare `secret_text` values
 - `VC_BOT_TOKEN`, the main bot token, `DASHBOARD_SECRET`, `CREDENTIALS_KEY`, `UPDATE_SECRET`, `VC_WEBHOOK_SECRET`
+- `RESEND_API_KEY`, `STRIPCHAT_STUDIO_API_KEY`, `VAPID_PRIVATE_KEY`, `SUPABASE_SECRET_KEY`
 - `VIP_CHANNEL_ID` and other private numeric chat IDs if you treat them as sensitive (the VIP id is stored as a Worker secret for that reason)
 - GitHub personal access tokens
 - Telegram Stars charge IDs
@@ -27,6 +30,7 @@ Production is:
 
 - Cloudflare Worker `shakhira-admin` (account `8752d5b72b1d81ae8f433425dda405f9`)
 - Dashboard https://shakhira-admin.adminhkg-ofc.workers.dev
+- Phone app https://tg.lovcamx.online/ (custom domain on zone `lovcamx.online`)
 - Supabase project `shakhira-prod`, ref `ttdvmdunxhftcbrpmxqu`, URL `https://ttdvmdunxhftcbrpmxqu.supabase.co`
 - R2 `shakhira-media`
 - D1 `shakhira-backups` (dashboard backups) and D1 `shakhira-vip` (live VIP bot data, read-only from this Worker)
@@ -34,17 +38,17 @@ Production is:
 - Public channel `@yourshakhira`
 - Repo `soniadcam2025/modelio`, production code on `main`
 
-Known-good Worker version after the 2 Dec 2026 9:27 PM IST deploy: `0a60201f` from commit `eae6ff9`. If the Worker script is wrong but bindings and data are intact, roll back to that version in the Cloudflare dashboard before rebuilding anything else.
+Known-good Worker version after the 6 Dec 2026 1:06 AM IST deploy of `main` at `7b65b5d` (PR #66, last runtime change in Modelio 3.0.0): version `3302f5db`, deployment `a0afd937`. If the Worker script is wrong but bindings and data are intact, roll back to that version in the Cloudflare dashboard before rebuilding anything else. A later documentation-only deploy may exist after the 3.0.0 tag; either is safe if bindings are unchanged.
 
 The app database is Supabase, not D1. **Do not apply `cloudflare/migrations/` to any production D1 database**, and never write to `shakhira-vip` from this project.
 
-`BOT_TOKEN` is **not** a Worker binding. A restore that only recreates the 22 bindings below is not complete until the main bot token is again available through Bots & integrations (or until you deliberately add a `BOT_TOKEN` secret, which this project has avoided so the send-only Worker cannot be given a token by toml alone).
+`BOT_TOKEN` is **not** a Worker binding. A restore that only recreates the 27 bindings below is not complete until the main bot token is again available through Bots & integrations (or until you deliberately add a `BOT_TOKEN` secret, which this project has avoided so the send-only Worker cannot be given a token by toml alone).
 
 ## Rebuild order (from scratch)
 
 1. Recreate or confirm Cloudflare resources: Worker `shakhira-admin`, R2 `shakhira-media`, D1 `shakhira-backups`, and the read-only binding to existing D1 `shakhira-vip` if the live VIP bot still uses it.
 2. Recreate or confirm Supabase `shakhira-prod`. Apply `supabase/migrations/0001_*.sql` through `0008_vc_slots.sql` in order (SQL editor or Management API). Create the admin Auth user and set `app_metadata.shakhira_admin = true` (only the secret key can set that flag).
-3. Bind the 22 Worker items in the table below. Put secret values in with `wrangler secret put -c wrangler.production.toml <NAME>` or the Cloudflare dashboard. Put plain-text values on the Worker in the dashboard (do not upload blank toml vars).
+3. Bind the 27 Worker items in the table below (also listed in [docs/CREDENTIALS.md](docs/CREDENTIALS.md)). Put secret values in with `wrangler secret put -c wrangler.production.toml <NAME>` or the Cloudflare dashboard. Put plain-text values on the Worker in the dashboard (do not upload blank toml vars).
 4. Deploy the Worker script from `main` using a method that **keeps all bindings** and **does not send toml vars**. Do not run `npm run deploy:production` as-is. Keep cron `* * * * *`, compatibility date `2026-10-01`, and empty placement (do not turn on the toml Smart Placement unless you mean to).
 5. Restore dashboard data if you have a backup (see Database, below). That brings back `vc:config`, bookings, the encrypted bot-token row, media source settings, and so on.
 6. Confirm `CREDENTIALS_KEY` is the **same** key that encrypted the restored `bots` rows, or add the main bot token again in Bots & integrations so promo can send.
@@ -52,11 +56,11 @@ The app database is Supabase, not D1. **Do not apply `cloudflare/migrations/` to
 8. Register the video-call webhook from the dashboard (Video calls → Register video-call webhook) over HTTPS.
 9. Confirm, without changing them unless that is the point of the restore: Online, prices, promo ticks, and existing bookings.
 
-## Worker bindings (22)
+## Worker bindings (27)
 
-These are the production bindings to recreate. Names only. After a deploy, check that all 22 are still present.
+These are the production bindings to recreate. Names only. After a deploy, check that all 27 are still present (10 secrets, 14 plain-text, 2 D1, 1 R2).
 
-### Plain text (12)
+### Plain text (14)
 
 | Name | What it is | Where the live value is kept | How to restore it |
 |---|---|---|---|
@@ -72,8 +76,10 @@ These are the production bindings to recreate. Names only. After a deploy, check
 | `DISCUSSION_GROUP_ID` | Optional linked discussion group for the public channel | Worker plain-text binding. The toml has an empty string. | Restore the live binding as it is. The code never creates a discussion group. |
 | `GROUP_CHAT_ID` | Free Telegram group (supergroup id) | **Live Worker plain-text binding only.** The toml value is blank on purpose. | Read the current binding from the Cloudflare dashboard (or a bindings export) and set it again there. Never deploy the empty toml value. The id must look like a `-100…` supergroup id or group promo is skipped. |
 | `ADMIN_CHAT_ID` | Admin Telegram chat for booking alerts and Worker alerts | **Live Worker plain-text binding only.** The toml value is blank on purpose. | Same as `GROUP_CHAT_ID`: copy the live binding back onto the Worker. Do not deploy the empty toml value. The video-call bot (and, for other alerts, the main bot) must be allowed to message that chat; the owner should have pressed Start in the relevant bot. |
+| `VAPID_PUBLIC_KEY` | Web Push public key (base64url 65-byte uncompressed P-256 point). Served to the phone by `GET /api/push/config` and `GET /api/notifications`. | **Live Worker plain-text binding only.** Not in the toml. | Must be the public half of `VAPID_PRIVATE_KEY`. Regenerating it invalidates existing phone subscriptions; each admin must Allow alerts again. See [docs/CREDENTIALS.md](docs/CREDENTIALS.md). |
+| `VAPID_SUBJECT` | VAPID JWT `sub` claim. | **Live Worker plain-text binding only.** Not in the toml. | Set to `mailto:noreply@lovcamx.online` unless the owner chose a different contact. |
 
-### Secrets (7)
+### Secrets (10)
 
 Set each with the Cloudflare dashboard or `wrangler secret put -c wrangler.production.toml <NAME>`. Never paste the value into the repo.
 
@@ -86,6 +92,9 @@ Set each with the Cloudflare dashboard or `wrangler secret put -c wrangler.produ
 | `VC_WEBHOOK_SECRET` | Random 16–256 character secret Telegram sends as `X-Telegram-Bot-Api-Secret-Token` to `/api/vcbot/webhook`. | Cloudflare Worker secret. | Generate a new random value, `secret put` it, then use **Register video-call webhook** on the Video calls page over HTTPS. The old webhook secret will fail with 401 until you do. |
 | `UPDATE_SECRET` | Shared HMAC secret so the live VIP bot can forward a signed copy of an update to this Worker (`/internal/update`). | Cloudflare Worker secret, and the matching secret on the live bot Worker `shakhira-vip-bot` (or its config). The design is in `cloudflare/LIVE_BOT_INTEGRATION.md`. | Set the same new value on **both** sides, or forwarded updates fail. If forwarding was never enabled, still restore the live binding so a later enablement does not surprise you. |
 | `VIP_CHANNEL_ID` | Numeric id of the private VIP channel (not a `@username`). | Cloudflare Worker **secret** (kept out of the public toml). The same id is a setting of the live VIP bot. | Copy it from the live bot’s own setting or from the current Worker secret in the Cloudflare dashboard, and `secret put` it again. Do not write it into the repo. |
+| `RESEND_API_KEY` | Sending-only Resend key for admin mail from `noreply@lovcamx.online`. Without it, no email is sent and email change falls back to Supabase's own flow. | Cloudflare Worker secret. Issued in the Resend dashboard. | Create or rotate a sending-only key in Resend for the `lovcamx.online` domain and `secret put` it. |
+| `STRIPCHAT_STUDIO_API_KEY` | Studio API key (`API-Key` header) for model stats and earnings. Never stored in the database or sent to the browser. | Cloudflare Worker secret. Issued in Stripchat Studio. | Copy or rotate the key in Stripchat Studio and `secret put` it. |
+| `VAPID_PRIVATE_KEY` | Web Push signing key (base64url P-256 scalar). | Cloudflare Worker secret. The public half is `VAPID_PUBLIC_KEY`. | Generate a pair as in [docs/CREDENTIALS.md](docs/CREDENTIALS.md) and `secret put` the private scalar. **Rotating the VAPID pair invalidates every existing phone subscription.** |
 
 ### D1 (2) and R2 (1)
 
@@ -95,7 +104,7 @@ Set each with the Cloudflare dashboard or `wrangler secret put -c wrangler.produ
 | `LIVE_DB` | Read-only binding to D1 `shakhira-vip` (the live VIP bot’s database). This Worker only SELECTs (`src/live.js`). | Cloudflare D1, owned with the live bot. Id recorded in the toml. | Rebind the existing database. Do not run migrations on it, do not write to it, and do not use it as a restore source for `restore-backup.mjs` (the tool refuses that name). Time Travel on that database is a live-bot concern. |
 | `MEDIA` | Binding to R2 bucket `shakhira-media`. Private; files are served only through signed-in admin routes or uploaded to Telegram. | Cloudflare R2. Bucket name is in the toml. | If the bucket exists, rebind it as `MEDIA`. If the bucket was emptied, the folder structure (including `auto VC`) and files must be uploaded again from your own copies. The Worker can recreate empty default folders and an empty `auto VC` marker, but not the photos. |
 
-There is no live `BOT_TOKEN` Worker binding. There is no live `DB` (app D1) binding. `CYCLE_URL` / `CYCLE_SECRET` are not among the 22 live bindings; the cron runs inside this Worker.
+There is no live `BOT_TOKEN` Worker binding. There is no live `DB` (app D1) binding. `CYCLE_URL` / `CYCLE_SECRET` are not among the 27 live bindings; the cron `* * * * *` runs inside this Worker (including the 2:00 AM IST daily-target shortfall push).
 
 ## Connections that are not Worker bindings
 
@@ -111,7 +120,7 @@ There is no live `BOT_TOKEN` Worker binding. There is no live `DB` (app D1) bind
 | GitHub Actions poster | 5 AM / 10 PM IST posts to `@yourshakhira`. | GitHub repo Settings → Secrets and variables → Actions: `TELEGRAM_BOT_TOKEN`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, and optional variables listed in the root `README.md`. Cloudinary values also live in the Cloudinary console. | Recreate the secrets from BotFather and the Cloudinary console. Do not put them in git. |
 | Poster on-time trigger (if still used) | External cron (for example cron-job.org) that dispatches `post-to-channel.yml`. | A GitHub fine-grained personal access token, kept in that cron service and/or a password manager; not a Worker binding. | Issue a new token (Actions: read and write, this repo only), store it only in the cron service, and delete the old token. |
 | Health-check workflow | `.github/workflows/health-check.yml`, every 30 minutes. | GitHub Actions secret `HEALTH_URLS` (space-separated dashboard base URLs). | Set the secret again in the repo. The workflow is read-only. |
-| Optional Cloudinary in the dashboard | Read-only media listing in Bots & integrations. | Encrypted in the dashboard database with `CREDENTIALS_KEY`, or (if ever set) Worker secrets named in the toml comments. Those Cloudinary names are **not** among the 22 live bindings. | Reconnect in the dashboard, or restore the database plus the same `CREDENTIALS_KEY`. |
+| Optional Cloudinary in the dashboard | Read-only media listing in Bots & integrations. | Encrypted in the dashboard database with `CREDENTIALS_KEY`, or (if ever set) Worker secrets named in the toml comments. Those Cloudinary names are **not** among the 27 live bindings. | Reconnect in the dashboard, or restore the database plus the same `CREDENTIALS_KEY`. |
 | Optional `POSTER_CONTROL_URL` | Lets the dashboard pause the GitHub poster. | GitHub Actions secret, if it was added. | Set it to the live dashboard URL plus `/api/public/automation` only if you still use that pause switch. |
 | Staging | Worker `shakhira-admin-staging`, Supabase `shakhira-staging`, separate D1 and R2. | Staging bindings and the staging toml. | Restore staging separately. Never attach production secrets or `shakhira-vip` to staging. |
 
@@ -137,8 +146,8 @@ node supabase/tools/restore-backup.mjs --project ttdvmdunxhftcbrpmxqu --d1 shakh
 - Upload the script with **keep_bindings for every binding type** and **without sending toml `[vars]`**. That is the only safe way to keep live `GROUP_CHAT_ID`, `ADMIN_CHAT_ID` and the rest.
 - Do not use `npm run deploy:production` as-is.
 - Live placement is empty. Do not apply the toml `[placement] mode = "smart"` unless you mean to change it.
-- Rollback: Cloudflare → Workers → `shakhira-admin` → Deployments → roll back to a known version (for example `0a60201f`). Confirm the 22 bindings, empty placement, and unchanged `vc:config` afterwards.
-- Rotating `DASHBOARD_SECRET` signs admins out. Rotating `VC_WEBHOOK_SECRET` or `VC_BOT_TOKEN` requires a new webhook registration. Rotating `CREDENTIALS_KEY` without re-adding tokens breaks promo sending. Rotating `UPDATE_SECRET` must be done on the live VIP bot as well.
+- Rollback: Cloudflare → Workers → `shakhira-admin` → Deployments → roll back to a known version (for example `3302f5db`). Confirm the 27 bindings, empty placement, and unchanged `vc:config` afterwards. The deploy itself must be a Cloudflare API `PUT` with `keep_bindings` for every binding type and without sending toml `[vars]`. See [docs/CREDENTIALS.md](docs/CREDENTIALS.md).
+- Rotating `DASHBOARD_SECRET` signs admins out. Rotating `VC_WEBHOOK_SECRET` or `VC_BOT_TOKEN` requires a new webhook registration. Rotating `CREDENTIALS_KEY` without re-adding tokens breaks promo sending. Rotating `UPDATE_SECRET` must be done on the live VIP bot as well. Rotating `VAPID_PRIVATE_KEY` / `VAPID_PUBLIC_KEY` invalidates existing phone push subscriptions.
 
 ## After a restore, check
 
