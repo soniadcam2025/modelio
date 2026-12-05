@@ -18,11 +18,31 @@ const css = read("styles.css");
 test("design UI uses the Modelio app name, not Shakhira Admin", () => {
   assert.match(appJs, /"aria-label": "Modelio home"/);
   assert.match(appJs, /h\("h1", \{ class: "disp disp-xl" \}, "Modelio"\)/);
-  assert.match(appJs, /h\("b", \{\}, "MODELIO"\)/);
+  assert.match(appJs, /h\("b", \{ class: "shimmer" \}, "MODELIO"\)/);
   assert.equal(appJs.includes("Shakhira Admin"), false);
   assert.equal(pwaJs.includes("Shakhira Admin is locked"), false);
   assert.match(pwaJs, /"Install Modelio"/);
   assert.match(swSrc, /data\.title \|\| "Modelio"/);
+});
+
+test("phone home: MODELIO shimmers, the status bar is kept clear, and the bottom bar has four inset buttons", () => {
+  assert.match(appJs, /h\("b", \{ class: "shimmer" \}, "MODELIO"\)/);
+  assert.match(css, /\.home-name b\{display:block;font:700 16px\/1\.05 var\(--ph-font\);letter-spacing:\.04em;color:var\(--ph-accent\)\}/);
+  assert.match(css, /\.home-name b\.shimmer\{[^}]*background-clip:text;[^}]*animation:modelio-shimmer 2\.8s linear infinite\}/);
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\.home-name b\.shimmer\{animation:none/);
+  assert.match(css, /\.phone-top\{padding:calc\(12px \+ env\(safe-area-inset-top, 0px\)\) 12px 0\}/);
+  assert.match(css, /html,body\{max-width:100%\}/);
+  assert.match(css, /#app,\.shell-phone\{max-width:100%;overflow-x:clip\}/);
+  assert.equal(/html,body,#app,\.shell-phone\{max-width:100%;overflow-x:clip\}/.test(css), false, "clip is not on html/body so iOS keeps safe-area insets");
+  const html = read("index.html");
+  assert.match(html, /viewport-fit=cover/);
+  assert.match(html, /apple-mobile-web-app-status-bar-style" content="black-translucent"/);
+  const manifest = read("manifest.webmanifest");
+  assert.match(manifest, /"display": "standalone"/);
+  const bar = /\.tabbar\{[^}]*\}/.exec(css)[0];
+  assert.match(bar, /repeat\(4,1fr\)/);
+  assert.match(bar, /border-radius:20px/);
+  assert.match(appJs, /class: "chip-btn menu-pill", href: "#menu"/);
 });
 
 test("sign-in: phone subtitle is the Stripchat line, desktop line is unchanged", () => {
@@ -146,10 +166,11 @@ test("phone home: Model is the default view and Telegram reuses the existing pho
   for (const label of ["Token balance", "StripScore", "Favorites", "Friends", "Last active", "Member since"]) assert.ok(appJs.includes(`"${label}"`), label);
   assert.match(appJs, /class: "chip-btn menu-pill", href: "#menu"/);
   assert.equal(appJs.includes("theme-btn\", \"aria-label"), false, "no extra top-right icon on the home");
-  // the phone tab bar is unchanged
-  for (const tab of ['["overview", "Overview", "overview"]', '["tg-create", "Create", "create"]', '["videocalls", "Calls", "videocalls"]', '["media", "Media", "media"]', '["menu", "More", "more"]']) {
+  // the phone tab bar has four destinations; More stays in the header Menu pill
+  for (const tab of ['["overview", "Overview", "overview"]', '["tg-create", "Create", "create"]', '["videocalls", "Calls", "videocalls"]', '["media", "Media", "media"]']) {
     assert.ok(appJs.includes(tab), tab);
   }
+  assert.equal(appJs.includes('["menu", "More", "more"]'), false);
   assert.match(appJs, /import\("\.\/pwa\.js"\)/);
   assert.match(appJs, /if \(isPhone\(\)\) \{\n\s+const m = await loadPhoneExtras\(\)/, "PWA code loads only at phone width");
 });

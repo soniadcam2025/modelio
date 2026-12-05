@@ -699,7 +699,8 @@ body{
 .amb i:nth-child(4){width:230px;height:230px;left:20px;top:68%;background:var(--ph-blob1);opacity:.55}
 .phone-scroll,.login-phone-main{position:relative;z-index:1}
 .phone-scroll{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
-.phone-top{padding:calc(8px + env(safe-area-inset-top)) 12px 0}
+/* Padding-top must include the status-bar safe area so the system clock stays visible above the header (iOS PWA + black-translucent). Fallback 0px keeps the calc valid when env() is missing. */
+.phone-top{padding:calc(12px + env(safe-area-inset-top, 0px)) 12px 0}
 .shell-phone .pv{padding:2px 12px 4px;gap:8px}
 .large{font:700 22px/1.15 var(--ph-font);letter-spacing:-.02em;margin:8px 0 0;color:var(--ph-text)}
 .titlebar{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -769,15 +770,15 @@ html[data-mode="dark"] .ph-tile.g{background:rgba(235,200,115,.16);color:var(--p
 html[data-mode="light"] .ph-tile{background:rgba(197,48,60,.10);color:var(--ph-pink)}
 html[data-mode="light"] .ph-tile.g{background:rgba(166,124,24,.16);color:var(--ph-gold)}
 .foot{font:400 12.5px/1.4 var(--ph-font);color:var(--ph-text2);margin:10px 4px 0}
-/* iPhone-dock style bottom bar: floating liquid-glass capsule, inset from the left, right and bottom (clear of the home indicator), icons only. */
-.tabbar{position:fixed;z-index:35;left:16px;right:16px;bottom:calc(10px + env(safe-area-inset-bottom));height:68px;border-radius:34px;padding:6px;display:grid;grid-template-columns:repeat(5,1fr);gap:2px;background:var(--ph-bar);backdrop-filter:blur(26px) saturate(190%) brightness(1.04);-webkit-backdrop-filter:blur(26px) saturate(190%) brightness(1.04);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1.5px 1px var(--ph-glass-hi),inset 0 -1px 2px var(--ph-inner),0 20px 36px -14px var(--ph-inner),var(--ph-drop)}
-.tabbar a.t{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;border-radius:28px;text-decoration:none;color:var(--ph-text2);-webkit-tap-highlight-color:transparent}
-.tabbar a.t:hover{text-decoration:none;color:var(--ph-text2)}
-.tabbar a.t svg{width:29px;height:29px}
-.tabbar a.t.on{color:var(--ph-gold)}
+/* iPhone-dock style bottom bar: floating inset rounded bar (not full width), 4 icon-only buttons, clear of the home indicator. */
+.tabbar{position:fixed;z-index:35;left:18px;right:18px;bottom:calc(10px + env(safe-area-inset-bottom, 0px));height:64px;border-radius:20px;padding:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;background:var(--ph-bar);backdrop-filter:blur(26px) saturate(190%) brightness(1.04);-webkit-backdrop-filter:blur(26px) saturate(190%) brightness(1.04);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1.5px 1px var(--ph-glass-hi),inset 0 -1px 2px var(--ph-inner),0 20px 36px -14px var(--ph-inner),var(--ph-drop)}
+.tabbar a.t{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;border-radius:12px;text-decoration:none;color:var(--ph-gold);opacity:.72;-webkit-tap-highlight-color:transparent}
+.tabbar a.t:hover{text-decoration:none;color:var(--ph-gold)}
+.tabbar a.t svg{width:26px;height:26px}
+.tabbar a.t.on{color:var(--ph-gold);opacity:1}
 .tabbar a.t.on:hover{color:var(--ph-gold)}
-.tabbar a.t.on::before{content:"";position:absolute;inset:0;border-radius:28px;z-index:-1;background:rgba(255,255,255,.16);box-shadow:inset 0 0 0 1px var(--ph-edge),inset 0 1px 1px rgba(255,255,255,.4)}
-html[data-mode="light"] .tabbar a.t.on::before{background:var(--ph-glass-hi)}
+.tabbar a.t.on::before{content:"";position:absolute;z-index:-1;width:44px;height:44px;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:12px;background:rgba(166,124,24,.34);box-shadow:inset 0 0 0 1px rgba(235,200,115,.38),inset 0 1px 1px rgba(255,248,220,.22)}
+html[data-mode="light"] .tabbar a.t.on::before{background:rgba(166,124,24,.20);box-shadow:inset 0 0 0 1px rgba(166,124,24,.35)}
 .quick{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -12px;padding:2px 12px 2px}
 .quick::-webkit-scrollbar{display:none}
 .chip-btn{flex:none;display:inline-flex;align-items:center;gap:6px;height:44px;padding:0 12px;border-radius:22px;border:0;font:600 14px/1 var(--ph-font);color:var(--ph-text);background:var(--ph-glass);box-shadow:inset 0 0 0 1px var(--ph-edge),var(--ph-drop);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);text-decoration:none}
@@ -931,6 +932,9 @@ html[data-mode="light"] .type-chip.on{background:#fff;color:var(--ph-text)}
 .logo-tile.home{box-shadow:0 0 0 1px var(--ph-edge),var(--ph-drop)}
 .logo-tile.lock{box-shadow:0 0 0 1px var(--ph-edge),var(--ph-drop)}
 .home-name b{display:block;font:700 16px/1.05 var(--ph-font);letter-spacing:.04em;color:var(--ph-accent)}
+.home-name b.shimmer{background-image:linear-gradient(105deg,var(--ph-accent) 0 42%,var(--ph-text) 50%,var(--ph-accent) 58% 100%);background-size:220% 100%;background-repeat:no-repeat;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent;animation:modelio-shimmer 2.8s linear infinite}
+@keyframes modelio-shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}
+@media (prefers-reduced-motion:reduce){.home-name b.shimmer{animation:none;background:none;color:var(--ph-accent);-webkit-text-fill-color:var(--ph-accent)}}
 .home-name span{display:block;font:700 10px/1.4 var(--ph-font);letter-spacing:.34em;color:var(--ph-text2)}
 .shell-phone a.chip-btn.menu-pill,.shell-phone a.chip-btn.menu-pill:hover{height:44px;padding:0 14px;color:var(--ph-text)}
 .chip-btn.menu-pill svg{width:18px;height:18px;color:var(--ph-text)}
@@ -1015,7 +1019,9 @@ html[data-mode="light"] .shell-phone button.tgt-set{color:white}
 
 /* Fit the phone width (fluid, any phone; nothing here is a fixed 390px shell) with no sideways scroll, and respect the
    left/right safe areas. overflow-x:clip (not hidden) so no nested scroll container is created. */
-html,body,#app,.shell-phone{max-width:100%;overflow-x:clip}
+/* overflow-x:clip stays off html/body: clipping the root can make iOS report env(safe-area-inset-*) as 0, which hides the status-bar clock under the header. */
+html,body{max-width:100%}
+#app,.shell-phone{max-width:100%;overflow-x:clip}
 @supports not (overflow-x:clip){.shell-phone{overflow-x:hidden}}
 .shell-phone,.phone-scroll,.pv,.home-body,.model-content,.card,.home-head,.home-brand,.home-name,.model-id,.tgt-row,.tgt-row>*{min-width:0}
 .shell-phone{--ph-pad-l:calc(12px + env(safe-area-inset-left, 0px));--ph-pad-r:calc(12px + env(safe-area-inset-right, 0px))}
@@ -1036,7 +1042,7 @@ html,body,#app,.shell-phone{max-width:100%;overflow-x:clip}
 /* Bottom bar: side safe areas always. The standalone position (above) is unchanged. In a browser tab (data-standalone="0",
    set by pwa.js) the browser's own toolbar sits over the bottom and is not in safe-area-inset-bottom, so the bar, the
    scroll padding and the toasts are lifted by 56px. */
-.tabbar{left:calc(16px + env(safe-area-inset-left, 0px));right:calc(16px + env(safe-area-inset-right, 0px))}
+.tabbar{left:calc(18px + env(safe-area-inset-left, 0px));right:calc(18px + env(safe-area-inset-right, 0px))}
 html[data-standalone="0"] .tabbar{bottom:calc(10px + env(safe-area-inset-bottom, 0px) + 56px)}
 html[data-standalone="0"] .phone-scroll{padding-bottom:calc(104px + env(safe-area-inset-bottom, 0px) + 56px)}
 html[data-standalone="0"] .toasts{bottom:calc(92px + env(safe-area-inset-bottom, 0px) + 56px)}

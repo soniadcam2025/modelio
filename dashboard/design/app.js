@@ -301,18 +301,19 @@ function syncThemeControls() {
 function ambients() {
   return h("div", { class: "amb", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"));
 }
+// Phone bottom bar: exactly these four, in this order. The `name` is a key in ICONS below —
+// that map is the one place to swap these outlines for Lucide icons later (no CDN).
+// Other pages stay reachable from the header Menu pill (and the More page itself).
 const PHONE_TABS = [
   ["overview", "Overview", "overview"],
   ["tg-create", "Create", "create"],
   ["videocalls", "Calls", "videocalls"],
   ["media", "Media", "media"],
-  ["menu", "More", "more"],
 ];
 const PHONE_GOLD = new Set(["analytics", "content", "media", "subscribers", "moderation", "videocalls", "bots", "security"]);
 function phoneTabbar(active) {
-  const on = ["overview", "tg-create", "videocalls", "media"].includes(active) ? active : "menu";
   return h("nav", { class: "tabbar", "aria-label": "Main" }, PHONE_TABS.map(([id, label, name]) =>
-    h("a", { href: `#${id}`, class: "t" + (id === on ? " on" : ""), "aria-label": label, "aria-current": id === on ? "page" : null },
+    h("a", { href: `#${id}`, class: "t" + (id === active ? " on" : ""), "aria-label": label, "aria-current": id === active ? "page" : null },
       icon(name))));
 }
 function phoneMenuRow(id) {
@@ -363,6 +364,8 @@ const NAV_ICON = {
   subscribers: "subscribers", joins: "join", moderation: "moderation", automation: "automations", videocalls: "videocalls",
   settings: "features", bots: "bots", analytics: "analytics", account: "admin", security: "security", activity: "activity",
 };
+// Stroke-path icon map (viewBox 0 0 24 24). Phone-bar icons use: overview (grid), create (plus in a square),
+// videocalls (camera), media (gallery). Replace a path here to switch that icon to a Lucide outline later.
 const ICONS = {
   overview: "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
   create: "M4 4h16v16H4zM12 8v8M8 12h8",
@@ -850,7 +853,7 @@ function homeHeader() {
     h("h1", { class: "ph-sr" }, "Overview"),
     h("a", { class: "home-brand", href: "#overview", "aria-label": "Modelio, Overview" },
       logoTile("home"),
-      h("span", { class: "home-name" }, h("b", {}, "MODELIO"))),
+      h("span", { class: "home-name" }, h("b", { class: "shimmer" }, "MODELIO"))),
     h("a", { class: "chip-btn menu-pill", href: "#menu" }, icon("menu"), "Menu"));
 }
 

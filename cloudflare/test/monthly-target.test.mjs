@@ -112,23 +112,25 @@ test("frontend: Set Target when unset, Current month / All months form, existing
   assert.equal(/stripchat\.com|API-Key|STRIPCHAT_STUDIO_API_KEY/.test(appJs), false);
 });
 
-test("bottom bar: icons only (labels kept as aria-label), same five tabs, floating inset capsule, safe-area aware", () => {
+test("bottom bar: icons only (labels kept as aria-label), four tabs, floating inset rounded bar, safe-area aware", () => {
   const root = new URL("../../", import.meta.url);
   const appJs = readFileSync(new URL("dashboard/design/app.js", root), "utf8");
   const css = readFileSync(new URL("dashboard/design/styles.css", root), "utf8");
-  for (const tab of ['["overview", "Overview", "overview"]', '["tg-create", "Create", "create"]', '["videocalls", "Calls", "videocalls"]', '["media", "Media", "media"]', '["menu", "More", "more"]'])
-    assert.ok(appJs.includes(tab), tab);
+  const tabs = ['["overview", "Overview", "overview"]', '["tg-create", "Create", "create"]', '["videocalls", "Calls", "videocalls"]', '["media", "Media", "media"]'];
+  for (const tab of tabs) assert.ok(appJs.includes(tab), tab);
+  assert.equal(appJs.includes('["menu", "More", "more"]'), false, "More is not a fifth tab; it stays in the header Menu pill");
   assert.match(appJs, /"aria-label": label, "aria-current"/);
   assert.equal(/icon\(name\), h\("span", \{\}, label\)/.test(appJs), false, "no text label under the icons");
   const bar = /\.tabbar\{[^}]*\}/.exec(css)[0];
-  assert.match(bar, /left:16px;right:16px;bottom:calc\(10px \+ env\(safe-area-inset-bottom\)\)/);
+  assert.match(bar, /left:18px;right:18px;bottom:calc\(10px \+ env\(safe-area-inset-bottom, 0px\)\)/);
+  assert.match(bar, /border-radius:20px/);
+  assert.match(bar, /grid-template-columns:repeat\(4,1fr\)/);
   assert.match(bar, /backdrop-filter:blur\(/);
-  assert.match(css, /\.tabbar a\.t svg\{width:29px;height:29px\}/);
-  // standalone (home-screen app): the position above is unchanged; only the side safe areas are added
-  assert.match(css, /\.tabbar\{left:calc\(16px \+ env\(safe-area-inset-left, 0px\)\);right:calc\(16px \+ env\(safe-area-inset-right, 0px\)\)\}/);
+  assert.match(css, /\.tabbar a\.t svg\{width:26px;height:26px\}/);
+  assert.match(css, /\.tabbar a\.t\.on::before\{[^}]*width:44px;height:44px;[^}]*border-radius:12px;[^}]*rgba\(166,124,24/);
+  assert.match(css, /\.tabbar\{left:calc\(18px \+ env\(safe-area-inset-left, 0px\)\);right:calc\(18px \+ env\(safe-area-inset-right, 0px\)\)\}/);
   assert.match(css, /\.phone-scroll\{padding-bottom:calc\(104px \+ env\(safe-area-inset-bottom\)\)\}/);
-  // browser tab (pwa.js sets <html data-standalone="0">): lifted 56px above the browser's own toolbar, scroll padding to match
   assert.match(css, /html\[data-standalone="0"\] \.tabbar\{bottom:calc\(10px \+ env\(safe-area-inset-bottom, 0px\) \+ 56px\)\}/);
   assert.match(css, /html\[data-standalone="0"\] \.phone-scroll\{padding-bottom:calc\(104px \+ env\(safe-area-inset-bottom, 0px\) \+ 56px\)\}/);
   assert.equal(/html\[data-standalone="1"\]/.test(css), false, "standalone keeps the base rule");
-});
+})
