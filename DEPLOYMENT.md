@@ -1,5 +1,9 @@
 # Deployment, backups and rollback
 
+> **Current production (Modelio 3.0.0, December 2026).** The live phone app and admin dashboard run as Cloudflare Worker `shakhira-admin` at [tg.lovcamx.online](https://tg.lovcamx.online/) and `https://shakhira-admin.adminhkg-ofc.workers.dev`. Do not use `npm run deploy:production` or `wrangler deploy` against that Worker. Upload the script with a Cloudflare API `PUT` that sets `keep_bindings` and does **not** send toml `[vars]`. Details: [docs/CREDENTIALS.md](docs/CREDENTIALS.md), [SUPPORT.md](SUPPORT.md), [RESTORE.md](RESTORE.md).
+>
+> The sections below are the earlier (November 2026) rollout notes for the Python poster, a VPS dashboard and a full bot cutover. They are kept as history. The GitHub Actions 5 AM / 10 PM IST poster schedule is **off** (owner-approved cutover, 24 November 2026); automatic posts now come from R2 on the Worker.
+
 Nothing in this repository has been deployed by Claude. Every step below needs the owner's explicit
 approval. No new bots, channels, groups or discussion groups are created anywhere: only
 `@ShakhiraVIPBot`, `@yourshakhira` and the existing private VIP channel are used.

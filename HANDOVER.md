@@ -1,7 +1,10 @@
-# Shakhira Admin V1.0 — handover
+# Shakhira Admin — handover
 
 Dashboard: https://shakhira-admin.adminhkg-ofc.workers.dev (Cloudflare Worker `shakhira-admin`)
+Phone app: https://tg.lovcamx.online/
 Staging: https://shakhira-admin-staging.adminhkg-ofc.workers.dev (Worker `shakhira-admin-staging`, its own R2 bucket and database)
+
+Current release: Modelio 3.0.0. Credentials and rebuild (names only): [docs/CREDENTIALS.md](docs/CREDENTIALS.md). Support: [SUPPORT.md](SUPPORT.md).
 
 ## Admin guide
 
@@ -52,7 +55,7 @@ Staging: https://shakhira-admin-staging.adminhkg-ofc.workers.dev (Worker `shakhi
 | Failed Telegram post | Open **Scheduled posts** and read the error. Fix the cause: a permission, a missing file, a size limit, or the bot not being an admin of the channel. Then click **Retry**; failed posts are never resent automatically. |
 | Health | `GET /api/health` (database, scheduler, backup and member-sync times). GitHub workflow *Health check* every 30 minutes, if the `HEALTH_URLS` secret is set. |
 
-## Cutover of the 5 AM / 10 PM posts to R2 (needs owner approval)
+## Cutover of the 5 AM / 10 PM posts to R2 (done, 24 November 2026)
 
 - **Done 24 Nov 2026:** the GitHub schedule is off (`post-to-channel.yml`); the owner completes steps 2–3 in the dashboard.
 - **Before the switch:** upload a few photos to `public/auto-post`.

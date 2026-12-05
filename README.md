@@ -1,13 +1,14 @@
 # Modelio: CuteShakhira Telegram system
 
-This repo has two separate parts. A problem in one doesn't stop the other.
+Current production release: **Modelio 3.0.0** (6 December 2026). Changelog: [CHANGELOG.md](CHANGELOG.md). Names-only credentials and rebuild guide: [docs/CREDENTIALS.md](docs/CREDENTIALS.md).
 
 | Part | What it does | Where it runs |
 |---|---|---|
-| **Channel poster** (`poster/`) | Posts one photo/video from the Cloudinary `tgpub` folder to `@yourshakhira` | **GitHub Actions**, automatically at **5:00 AM and 10:00 PM IST**. Live since 23 Oct 2026. |
+| **Phone app and admin Worker** (`cloudflare/`, `dashboard/design/`) | Modelio on the phone: home, live cams, targets, posts, video calls, media, push notifications | Cloudflare Worker `shakhira-admin`, **https://tg.lovcamx.online/** (also `https://shakhira-admin.adminhkg-ofc.workers.dev`). Live. |
+| **Channel poster** (`poster/`) | Posts one photo/video from Cloudinary `tgpub` to `@yourshakhira` | GitHub Actions. The automatic **5:00 AM and 10:00 PM IST** schedule is **off** (owner-approved cutover, 24 Nov 2026); those slots now come from R2 automatic posts on the Worker. Manual runs still work. |
 | **Subscription bot** (`shakhira_bot/`) | Sells VIP access to the private VIP channel with Telegram Stars | **Not deployed.** The live `@ShakhiraVIPBot` runs other code (see Part 2). |
 
-Both use the same bot token. They don't share a database or files. The poster only *sends* messages, so it never competes with the live bot for updates.
+The Worker is send-only for the main bot: it never competes with the live VIP bot for updates. The optional poster, when run, also only *sends* messages and shares no database with the live bot.
 
 ```
 poster/         Cloudinary -> Telegram poster (python -m poster)
@@ -24,7 +25,12 @@ shakhira_bot/   subscription bot (python -m shakhira_bot) and the send-only work
   features.py           join requests, moderation, reactions, profiles, /admin (full bot only)
 dashboard/      web admin dashboard (python -m dashboard serve); holds no bot token
 tools/          identify_live_bot.py (read-only), export_cloudinary_history.py (read-only backup)
-DEPLOYMENT.md   feature matrix, live-bot identification, backups, rollout steps and rollback
+DEPLOYMENT.md   historical feature matrix and VPS rollout notes (see the banner at the top)
+SUPPORT.md      how the live Worker runs, video calls, and the safe deploy procedure
+RESTORE.md      rebuild checklist (27 bindings)
+docs/CREDENTIALS.md  names-only secrets, variables, and how to regenerate them
+CHANGELOG.md    tagged releases (2.0.0, 3.0.0)
+dashboard/design/PWA.md  phone app, PWA, push, screens and APIs
 tests/          automated tests (fake Telegram and Cloudinary; nothing real is touched)
 .github/workflows/post-to-channel.yml   the posting schedule and manual runs
 .github/workflows/tests.yml             runs the tests on every pull request (no secrets)
@@ -283,28 +289,19 @@ python -m dashboard serve
 python -m shakhira_bot --worker        # in another terminal (or the systemd units in deploy/)
 ```
 
-## Video calls and spoiler media (Cloudflare worker `shakhira-admin`)
+## Video calls, phone app and the live Worker (`shakhira-admin`)
 
-How to install, run, test, and restore the live worker (no secret values): [SUPPORT.md](SUPPORT.md) and [RESTORE.md](RESTORE.md).
+The production phone product is **https://tg.lovcamx.online/** (Modelio 3.0.0). How to install, run, test, restore and deploy the Worker (no secret values): [SUPPORT.md](SUPPORT.md), [RESTORE.md](RESTORE.md), [docs/CREDENTIALS.md](docs/CREDENTIALS.md), and [dashboard/design/PWA.md](dashboard/design/PWA.md).
 
-The dashboard worker posts to the channel and the free group with the **main** bot. Paid 1-on-1 video calls use a **different** bot, `@ShakhiraVideoCallBot`. Nothing here is deployed by a pull request.
+The Worker posts to the channel and the free group with the **main** bot (token stored encrypted in Bots & integrations, not as a Worker `BOT_TOKEN` binding). Paid 1-on-1 video calls use a **different** bot, `@ShakhiraVideoCallBot`. Do not deploy with `wrangler deploy` or `npm run deploy:production`; use the Cloudflare API `PUT` with `keep_bindings` described in those guides.
 
-**Secrets** (Cloudflare → Workers → Settings → Variables, `wrangler secret put`; never commit the values):
+The live Worker has 27 bindings: 10 secrets (including `VC_BOT_TOKEN`, `VC_WEBHOOK_SECRET`, `VAPID_PRIVATE_KEY`, `RESEND_API_KEY`, `STRIPCHAT_STUDIO_API_KEY`, …), 14 plain-text variables (including `VAPID_PUBLIC_KEY` and `VAPID_SUBJECT`), 2 D1 and 1 R2. Full names, purposes and how to regenerate each one are in [docs/CREDENTIALS.md](docs/CREDENTIALS.md). Never commit the values.
 
-| Name | What it is |
-|---|---|
-| `VC_BOT_TOKEN` | Token of `@ShakhiraVideoCallBot` only. Not the main bot token. |
-| `VC_WEBHOOK_SECRET` | Random string, 16 to 256 characters. Telegram sends it on `X-Telegram-Bot-Api-Secret-Token`. |
+**Database.** There is no KV namespace. Promo text, prices, the online switch and bookings live in Supabase (`settings` key `vc:config`, tables from `supabase/migrations/0007_video_calls.sql` and `0008_vc_slots.sql`, already applied). A missing `vc:config` row stays **Offline** with every promo tick off. Do not apply `cloudflare/migrations/` to production D1.
 
-**Plain variable:** `VC_BOT_USERNAME` (default `ShakhiraVideoCallBot`). The worker already uses `BOT_TOKEN` (main bot), `ADMIN_CHAT_ID` and `GROUP_CHAT_ID`.
+The promo, once a switch is on, can go to the public channel, the VIP channel (`VIP_CHANNEL_ID`, a Worker secret) and the free group (`GROUP_CHAT_ID`, a live plain-text binding; the toml is blank on purpose). Each price button opens a private chat with `@ShakhiraVideoCallBot`. The call link is sent only in that private chat, after payment. The fan's link and the admin host link are separate.
 
-**Database.** There is no KV namespace. Promo text, prices, the online switch and the spoiler switch are rows in the existing `settings` table. There is no `vc:config` row in production, and a missing row stays **Offline** with public, VIP and group promo all off.
-
-Bookings use `vc_bookings` and `vc_sessions` from `supabase/migrations/0007_video_calls.sql` (already applied on production on 2 Dec 2026). Slot lock and the gated join link need **another** migration that has **not** been applied: `supabase/migrations/0008_vc_slots.sql` (D1 copy: `cloudflare/migrations/0009_vc_slots.sql`). That migration adds the slot columns, a separate `host_token`, and `vc_slot_claims` with one row per reserved 30-minute tick. Apply that SQL yourself before deploying this worker. Do not turn **Online now** or any promo switch on as part of the migration. The fan's call link stays in the bot DM. The admin chat gets a different host link, and the dashboard Join button opens the same room for a signed-in admin.
-
-The promo, once a switch is on, can go to the public channel, the VIP channel (`VIP_CHANNEL_ID`), and the free group (`GROUP_CHAT_ID`, production group `-1006003306466` when that variable is set to it). Each price button opens a private chat with `@ShakhiraVideoCallBot`. The call link is sent only in that private chat, after payment, and it opens a worker page that checks the booking before revealing a call room. Defaults: 10 Stars / 10 minutes, 30 Stars / 40 minutes, 90 Stars / 100 minutes, every 24 hours.
-
-Then deploy the worker (staging first). In the dashboard open **Video calls** and press **Register video-call webhook**. Promo switches and **Online now** stay off until you turn them on. **Send media as spoiler** (Features & settings) is on until you turn it off.
+In the dashboard (or the phone Video calls screen) press **Register video-call webhook** after the video-call secrets are set. Promo switches and **Online now** stay as you left them across deploys.
 
 ## Tests
 
@@ -317,9 +314,21 @@ The tests use fake Telegram and Cloudinary services. They never charge Stars, po
 
 ## Status
 
+### Modelio 3.0.0 (6 December 2026)
+
 | | Status |
 |---|---|
-| Poster on GitHub Actions, 5 AM and 10 PM IST | **Running.** 34 posts, 23 Oct to 8 Nov. |
+| Phone app at [tg.lovcamx.online](https://tg.lovcamx.online/) | **Live.** PRs 46–67, tagged 3.0.0. |
+| Worker `shakhira-admin` | **Live.** Last runtime change: `7b65b5d` (PR #66), version `3302f5db`, 6 Dec 2026 1:06 AM IST. |
+| Push notifications, Daily pill, live viewer, Create post, username sign-in, bookings table, Scheduled posts table | **Live.** See [CHANGELOG.md](CHANGELOG.md). |
+| 5 AM / 10 PM IST automatic posts | **R2 on the Worker.** The GitHub Actions schedule is off (24 Nov 2026 cutover). |
+| Credentials / rebuild guide | [docs/CREDENTIALS.md](docs/CREDENTIALS.md). Values stay in the owner's vault and in write-only Cloudflare secrets. |
+
+### Earlier poster and bot notes (kept for history)
+
+| | Status |
+|---|---|
+| Poster on GitHub Actions, 5 AM and 10 PM IST | Schedule **off** since 24 Nov 2026. 34 posts, 23 Oct to 8 Nov, before Cloudinary disabled the account. |
 | Content in Cloudinary `tgpub` | **Used up since 9 Nov.** Upload new media. |
 | Exhaustion and low-content alerts, run summary, posting report, once-per-slot guard | Done in this update, tested with fakes. Alerts by Telegram need the `ADMIN_CHAT_ID` variable. |
 | On-time external trigger (cron-job.org) | **Proposed, not set up.** See "On-time posting". |
@@ -327,5 +336,5 @@ The tests use fake Telegram and Cloudinary services. They never charge Stars, po
 | Subscription bot code (this repo) | Security fixes done and tested with fakes. **Not deployed, not the live bot.** |
 | Live @ShakhiraVIPBot | Runs elsewhere; source and host not yet identified. |
 | One-trial rule, `/paysupport`, extra menu buttons | **Waiting for your approval** (Part 2). |
-| Admin dashboard, send-only worker, new bot features | Built and tested with fakes (Part 3). **Not deployed.** See DEPLOYMENT.md. |
+| Admin dashboard, send-only worker, new bot features (Python) | Built and tested with fakes (Part 3). **Not deployed.** The live dashboard is the Cloudflare Worker, not this Python app. |
 | `smart` selection order, caption pool and footer for the poster | Built, **off by default**. |

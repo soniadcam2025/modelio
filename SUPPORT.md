@@ -1,6 +1,8 @@
 # Shakhira video-call support
 
-This is a support and setup guide for the Shakhira admin Worker and its paid video-call feature, as the code stands in `soniadcam2025/modelio` on `main` at commit `eae6ff9` (PR #25 merged and deployed). It contains no secret values.
+Names-only credentials and the production deploy `PUT` are in [docs/CREDENTIALS.md](docs/CREDENTIALS.md). The restore checklist is [RESTORE.md](RESTORE.md).
+
+This is a support and setup guide for the Shakhira admin Worker, the paid video-call feature, and the phone app on tg.lovcamx.online, as the code stands in `soniadcam2025/modelio` on `main` at Modelio 3.0.0. It contains no secret values.
 
 **Do not commit secrets, tokens, passwords, or private chat IDs.** Keep those in Cloudflare Worker secrets, the Supabase dashboard, BotFather, GitHub Actions secrets, or a password manager. Never put them in git, in this file, or in chat.
 
@@ -13,23 +15,24 @@ The live product is the Cloudflare Worker **`shakhira-admin`** on account `8752d
 | Piece | Live fact |
 |---|---|
 | Dashboard and API | https://shakhira-admin.adminhkg-ofc.workers.dev |
-| Video-calls page | that URL, hash `#videocalls` |
+| Phone app (custom domain) | https://tg.lovcamx.online/ (zone `lovcamx.online`) |
+| Video-calls page | those URLs, hash `#videocalls` |
 | App database and sign-in | Supabase project `shakhira-prod` (ref `ttdvmdunxhftcbrpmxqu`). **Not** D1. |
 | Media library | R2 bucket `shakhira-media` (binding `MEDIA`) |
 | Daily dashboard backups | D1 `shakhira-backups` (binding `BACKUP_DB`), 14 days |
 | Live VIP bot member data (read-only) | D1 `shakhira-vip` (binding `LIVE_DB`). The dashboard only SELECTs from it. |
 | Schedule | cron `* * * * *` (every minute) |
 | Compatibility date | `2026-10-01` |
-| Deployed Worker version (2 Dec 2026, 9:27 PM IST) | `0a60201f`, built from `main` `eae6ff9` |
+| Deployed Worker version (6 Dec 2026, 1:06 AM IST) | `3302f5db`, built from `main` `7b65b5d` (PR #66). Rollback to this version if a later docs-only deploy misbehaves and bindings are intact. |
 | Main bot (promo posts, channel automation) | `@ShakhiraVIPBot` |
 | Video-call bot (invoices, bookings, refunds, join DMs) | `@ShakhiraVideoCallBot` |
 | Public channel | `@yourshakhira` |
 
-The Worker serves the dashboard, the JSON API, the video-call webhook, the join/host gates, and the per-minute cron. The frontend in `dashboard/static/` is bundled into the Worker script by `cloudflare/build.mjs`.
+The Worker serves the dashboard, the JSON API, the video-call webhook, the join/host gates, Web Push, and the per-minute cron (including the 2:00 AM IST daily-target shortfall reminder). The frontends in `dashboard/design/` (phone / tg.lovcamx.online) and `dashboard/static/` are bundled into the Worker script by `cloudflare/build.mjs`.
 
 Two other systems stay separate:
 
-- **GitHub Actions poster** (`poster/`, workflow `post-to-channel.yml`) still posts Cloudinary media to `@yourshakhira` at 5:00 AM and 10:00 PM IST. It does not book video calls.
+- **GitHub Actions poster** (`poster/`, workflow `post-to-channel.yml`): the automatic 5:00 AM and 10:00 PM IST schedule is **off** (owner-approved cutover, 24 November 2026). Those slots now come from R2 automatic posts on this Worker. Manual `workflow_dispatch` still works. The poster does not book video calls.
 - **Live VIP bot Worker** (`shakhira-vip-bot`) is not in this repository. This admin Worker must never call `getUpdates`, `setWebhook`, `deleteWebhook` or `logOut` with the main bot token. The send-only Telegram client in `cloudflare/src/telegram.js` blocks those methods.
 
 The Python apps (`python -m dashboard`, `python -m shakhira_bot`, `python -m shakhira_bot --worker`) are in the repo and covered by pytest. They are **not** the production admin or the production video-call stack. Do not run them against production.
@@ -121,12 +124,12 @@ The Worker chooses its database like this (`cloudflare/src/index.js`):
 - If `SUPABASE_URL` and `SUPABASE_SECRET_KEY` are both set, it uses Supabase via `public.shakhira_exec`. That is production and staging.
 - Otherwise it uses the D1 binding `DB`. Production does **not** have a `DB` binding. Do not “fix” that by applying `cloudflare/migrations/` to `LIVE_DB` or to any production D1 database.
 
-Dashboard sign-in in production is Supabase Auth (`AUTH_MODE=supabase`). The account must have `app_metadata.shakhira_admin = true`. After a successful Auth login the Worker issues its own signed session cookie (HttpOnly, Secure, SameSite=Strict, kept 365 days and renewed on use, so people stay signed in on that device until they sign out) and a CSRF token. The sign-in box takes the email, or a user ID the owner admin assigned and switched on in Admin account → Sign-in IDs; every failed sign-in shows the same message, "Incorrect email, user ID or password." Failed logins are limited to 5 per client address and 20 overall per 15 minutes.
+Dashboard sign-in in production is Supabase Auth (`AUTH_MODE=supabase`). The account must have `app_metadata.shakhira_admin = true`. After a successful Auth login the Worker issues its own signed session cookie (HttpOnly, Secure, SameSite=Strict, kept 365 days and renewed on use, so people stay signed in on that device until they sign out) and a CSRF token. The sign-in box takes the email, a username the admin switched on under Account & security (PR #66; default suggestion is the cam model username), or a user ID the owner admin assigned and switched on in Admin account → Sign-in IDs; every failed sign-in shows the same message, "Incorrect email, user ID or password." Failed logins are limited to 5 per client address and 20 overall per 15 minutes.
 
 ## How production runs
 
 1. The Worker `shakhira-admin` is deployed and the every-minute cron is attached.
-2. All 22 live bindings listed in [RESTORE.md](RESTORE.md) are present. `BOT_TOKEN` is **not** one of them; the main bot token is stored encrypted in the database (Bots & integrations) and decrypted with `CREDENTIALS_KEY`.
+2. All 27 live bindings listed in [RESTORE.md](RESTORE.md) and [docs/CREDENTIALS.md](docs/CREDENTIALS.md) are present. `BOT_TOKEN` is **not** one of them; the main bot token is stored encrypted in the database (Bots & integrations) and decrypted with `CREDENTIALS_KEY`.
 3. An admin signs in at the dashboard URL.
 4. The video-call webhook is registered from the Video calls page (or was already registered). That calls `setWebhook` **only** on `@ShakhiraVideoCallBot`, at `https://shakhira-admin.adminhkg-ofc.workers.dev/api/vcbot/webhook`, with `VC_WEBHOOK_SECRET`. It does not change the main bot’s webhook.
 5. Promo photos (optional but used for the new invites) sit in the R2 folder `auto VC`.
@@ -189,6 +192,8 @@ Paid bookings take the next free slot on a 30-minute IST grid (`:00` / `:30`). A
 
 Register the video-call webhook from this page after `VC_BOT_TOKEN` and `VC_WEBHOOK_SECRET` are set. The page shows whether those secrets and the admin, group and VIP chat bindings are present (yes/no only; it does not display the values).
 
+On the phone Video calls screen (tg.lovcamx.online, PR #64), long help text on Status, Promo post, How often, First time, the bot username and Presets sits behind small ⓘ icons. Only an ongoing or upcoming booking is shown as a card; every other booking is in a compact table you can scroll sideways.
+
 ## Deploying the Worker (do not use the npm script as-is)
 
 `cloudflare/package.json` defines `npm run deploy:production` as `node build.mjs && wrangler deploy -c wrangler.production.toml`. **Do not run that against the live Worker as-is.**
@@ -204,7 +209,7 @@ A production deploy must:
 5. Keep cron `* * * * *` and compatibility date `2026-10-01`.
 6. Leave Online, prices, promo (`vc:config`) and booking rows untouched. Those live in Supabase, not in the deploy.
 
-Prefer rolling back a bad Worker version from the Cloudflare dashboard (Deployments → roll back to a previous version, for example `0a60201f`) rather than redeploying the toml. After any deploy, confirm the 22 bindings are still present, placement is still empty, and `vc:config` is unchanged.
+Upload the script with a Cloudflare API `PUT` to `/accounts/8752d5b72b1d81ae8f433425dda405f9/workers/scripts/shakhira-admin`, with `keep_bindings` set to `plain_text`, `json`, `secret_text`, `secret_key`, `d1` and `r2_bucket`, and **without** sending the toml `[vars]`. Working copies of that helper have lived in box folders such as `/workspace/modelio-deploy-30081e5` and later `/workspace/modelio-deploy-7b65b5d` (not in git). Prefer rolling back a bad Worker version from the Cloudflare dashboard (Deployments → roll back to a previous version, for example `3302f5db` from the 6 Dec 2026 1:06 AM IST deploy of `7b65b5d`) rather than redeploying the toml. After any deploy, confirm the 27 bindings are still present (10 secrets, 14 plain-text, 2 D1, 1 R2), placement is still empty, and `vc:config` is unchanged. Full names-only tables are in [docs/CREDENTIALS.md](docs/CREDENTIALS.md).
 
 **Do not apply `cloudflare/migrations/` to production D1.** App schema changes go in `supabase/migrations/` and are applied to `shakhira-prod` with the Supabase SQL editor (or Management API), in order, after a backup.
 
@@ -228,3 +233,6 @@ A restore of dashboard data will also restore `vc:config` (Online, prices, promo
 | `dashboard/static/app.js` | Video calls page |
 | `supabase/migrations/` | Production schema |
 | `cloudflare/test/videocall.test.mjs` | Video-call tests |
+| `cloudflare/src/push.js` | Web Push (VAPID + payload encryption) |
+| `docs/CREDENTIALS.md` | Names-only rebuild and credentials guide |
+| `dashboard/design/PWA.md` | Phone app, PWA, push, home and settings |
