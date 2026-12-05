@@ -96,6 +96,7 @@ export async function readSetup(ops, userId) {
 export async function saveSetup(ops, userId, input, nowSecs) {
   const setup = normalizeSetup(input, { strict: true });
   await ops.setSetting(setupKey(userId), JSON.stringify({ ...setup, saved_at: nowSecs }));
+  resetLiveModelsCache();
   return setup;
 }
 
@@ -117,10 +118,20 @@ export function modelsListUrl({ limit, categories = [], countries = [] } = {}) {
   return `${STRIPCASH_MODELS_API}?${q.join("&")}`;
 }
 
+// Encode a modelsList value. Hyphens are %2D on purpose: the same API uses a leading "-" on `tag` to
+// exclude a category, and modelsList=sexy-riyaa43 was coming back as some other top model (we then
+// correctly showed "Not found"). Underscores and mixed case are left as they are.
+export function encodeModelsListName(username) {
+  return encodeURIComponent(username).replaceAll("-", "%2D");
+}
+
 // "Show my Card": strict=1 returns the model even when she is offline or private.
+// No `tag` is sent (and we do not want the default tag=girls combined with strict=1 to act as a hard
+// filter). Country/category setup is never applied here. limit=1 still falls back to a top model if
+// the name is not found — featuredModel only shows a card whose username actually matches.
 export function featuredUrl(username) {
   if (!USERNAME_RE.test(String(username))) throw new LiveModelsError("invalid", "Invalid username.", 400);
-  return `${STRIPCASH_MODELS_API}?modelsList=${encodeURIComponent(username)}&strict=1&limit=1&userId=${STRIPCASH_USER_ID}`;
+  return `${STRIPCASH_MODELS_API}?modelsList=${encodeModelsListName(username)}&strict=1&limit=1&userId=${STRIPCASH_USER_ID}`;
 }
 
 export function modelRoomUrl(username) {
@@ -174,10 +185,37 @@ function tagList(item) {
 
 // Maps one upstream model to the dashboard shape. Missing extras stay null; nothing is invented.
 // `tags` is kept for the category filter and removed again before the answer leaves the Worker (publicModel).
+// Pull a username out of the slightly different shapes the Models API has been seen to use.
+// Also accepts a room URL or an @handle, and ignores display names with spaces.
+export function modelUsername(item) {
+  if (item == null) return "";
+  if (typeof item === "string") return cleanUsername(item);
+  if (typeof item !== "object") return "";
+  for (const v of [item.username, item.userName, item.user_name, item.modelName, item.model_name, item.login,
+    item.user && item.user.username, item.model && item.model.username]) {
+    const n = cleanUsername(v);
+    if (n) return n;
+  }
+  return "";
+}
+function cleanUsername(v) {
+  if (v == null || v === "") return "";
+  let s = String(v).trim();
+  if (!s) return "";
+  try {
+    if (/^https?:\/\//i.test(s)) {
+      const path = new URL(s).pathname.split("/").filter(Boolean);
+      s = path[path.length - 1] || "";
+    }
+  } catch { /* keep s */ }
+  s = s.replace(/^@/, "").trim();
+  return USERNAME_RE.test(s) ? s : "";
+}
+
 export function mapLiveModel(item, { liveOnly = true } = {}) {
   if (!item || typeof item !== "object") return null;
-  const username = String(item.username || "").trim();
-  if (!USERNAME_RE.test(username) || (liveOnly && !isLive(item))) return null;
+  const username = modelUsername(item);
+  if (!username || (liveOnly && !isLive(item))) return null;
   return {
     username,
     imageUrl: firstHttps(item.popularSnapshotUrl, item.snapshotUrl, item.verifiedPopularSnapshotUrl, item.previewUrlThumbSmall, item.avatarUrl),
@@ -193,11 +231,26 @@ export function mapLiveModel(item, { liveOnly = true } = {}) {
 }
 const publicModel = ({ tags, ...rest }) => rest; // eslint-disable-line no-unused-vars
 
-export function extractModels(payload) {
-  if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload?.models)) return payload.models;
-  if (Array.isArray(payload?.data)) return payload.data;
+function looksLikeModel(v) {
+  return !!(v && typeof v === "object" && !Array.isArray(v) && (
+    v.username || v.userName || v.user_name || v.modelName || v.model_name || v.login
+    || v.status || v.snapshotUrl || v.popularSnapshotUrl || v.previewUrlThumbSmall || v.avatarUrl
+  ));
+}
+function asModelList(v) {
+  if (Array.isArray(v)) return v;
+  if (looksLikeModel(v)) return [v];
   return null;
+}
+export function extractModels(payload) {
+  if (payload == null) return null;
+  return asModelList(payload)
+    || asModelList(payload.models)
+    || asModelList(payload.data)
+    || asModelList(payload.items)
+    || asModelList(payload.results)
+    || asModelList(payload.model)
+    || null;
 }
 
 export function parsePageQuery(url, size = PAGE_SIZE) {
@@ -276,14 +329,44 @@ export async function listLiveModels(url, { fetchImpl = fetch, now = Date.now(),
 // "Show my Card". Looks the username up with modelsList + strict=1 + limit=1 and shows her only if the returned username
 // matches (case-insensitive). Only a public stream gets an image and extras; anything else is text only (no images for
 // offline models). state: online | private | offline | not_found.
-export async function featuredModel({ fetchImpl = fetch, now = Date.now(), setup = DEFAULT_SETUP } = {}) {
+const namesMatch = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
+
+export async function featuredModel({ fetchImpl = fetch, now = Date.now(), setup = DEFAULT_SETUP, log = console } = {}) {
   const s = normalizeSetup(setup);
   if (!s.show_card || !s.card_username) return { enabled: false };
-  const list = await fetchModels(featuredUrl(s.card_username), fetchImpl, now, { liveOnly: false });
-  const found = list.find((m) => m.username.toLowerCase() === s.card_username.toLowerCase());
+  const url = featuredUrl(s.card_username);
+  // Fetch through the shared helper (same cache, same mapping) and also read the raw payload so a
+  // "Not found" can be diagnosed from Worker logs: status, count, returned usernames only — no tokens.
+  const rawHold = { status: 0, count: 0, usernames: [] };
+  const wrap = async (input, init) => {
+    const res = await fetchImpl(input, init);
+    rawHold.status = res.status;
+    try {
+      const clone = res.clone();
+      const data = await clone.json();
+      const raw = extractModels(data) || [];
+      rawHold.count = raw.length;
+      rawHold.usernames = raw.map((m) => modelUsername(m) || (m && typeof m === "object" ? String(m.username || m.userName || "") : "")).filter(Boolean).slice(0, 10);
+    } catch { /* keep zeros; fetchModels will raise a proper error */ }
+    return res;
+  };
+  const list = await fetchModels(url, wrap, now, { liveOnly: false });
+  try {
+    log.info("featured_lookup", {
+      wanted: s.card_username,
+      upstream_status: rawHold.status,
+      models_count: rawHold.count,
+      usernames: rawHold.usernames,
+      mapped: list.map((m) => m.username),
+    });
+  } catch { /* logging must never break the card */ }
+  const found = list.find((m) => namesMatch(m.username, s.card_username));
   if (!found) return { enabled: true, found: false, state: "not_found", username: s.card_username };
   const status = found.status;
-  if (status === "public") return { enabled: true, found: true, state: "online", username: found.username, model: publicModel(found) };
+  // "public" is the documented live-in-public value. A few payloads say "online" or "live".
+  if (status === "public" || status === "online" || status === "live") {
+    return { enabled: true, found: true, state: "online", username: found.username, model: publicModel(found) };
+  }
   const state = ["private", "p2p", "groupShow"].includes(status) ? "private" : "offline";
   return { enabled: true, found: true, state, username: found.username, status: status || null };
 }

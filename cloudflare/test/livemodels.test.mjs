@@ -6,8 +6,8 @@ import { hashPassword } from "../src/auth.js";
 import worker from "../src/index.js";
 import {
   CACHE_MS, CATEGORIES, COUNTRY_CODES, PAGE_SIZE, STRIPCASH_USER_ID, TARGET_DOMAIN, UPSTREAM_LIMIT,
-  applyFilters, extractModels, featuredModel, featuredUrl, listLiveModels, mapLiveModel, modelRoomUrl, modelsListUrl,
-  normalizeSetup, parsePageQuery, resetLiveModelsCache, setupKey,
+  applyFilters, encodeModelsListName, extractModels, featuredModel, featuredUrl, listLiveModels, mapLiveModel, modelRoomUrl, modelUsername, modelsListUrl,
+  normalizeSetup, parsePageQuery, resetLiveModelsCache, setupKey, USERNAME_RE,
 } from "../src/livemodels.js";
 import { makeD1 } from "./d1shim.mjs";
 
@@ -244,7 +244,14 @@ test("upstream URLs: tag is a comma OR list, modelsCountry is added, the default
   assert.equal(u, `https://go.whitetrafsa.com/api/models?limit=300&tag=girls/mobile,girls/big-tits&modelsCountry=us,in&fields=tags&userId=${STRIPCASH_USER_ID}`);
   assert.equal(/strict=|applyGeobans=|Authorization/.test(u), false);
   assert.equal(featuredUrl("Mia_Rose"), `https://go.whitetrafsa.com/api/models?modelsList=Mia_Rose&strict=1&limit=1&userId=${STRIPCASH_USER_ID}`);
+  assert.equal(encodeModelsListName("sexy-riyaa43"), "sexy%2Driyaa43");
+  assert.equal(featuredUrl("sexy-riyaa43"), `https://go.whitetrafsa.com/api/models?modelsList=sexy%2Driyaa43&strict=1&limit=1&userId=${STRIPCASH_USER_ID}`);
+  assert.equal(featuredUrl("Sexy-Riyaa43"), `https://go.whitetrafsa.com/api/models?modelsList=Sexy%2DRiyaa43&strict=1&limit=1&userId=${STRIPCASH_USER_ID}`);
+  assert.match(featuredUrl("sexy-riyaa43"), /modelsList=sexy%2Driyaa43&strict=1&limit=1&userId=/);
+  assert.equal(/tag=|modelsCountry=|applyGeobans=/.test(featuredUrl("sexy-riyaa43")), false, "Show my Card must not apply country/tag filters or the default tag=girls+strict combination");
   assert.throws(() => featuredUrl("x&y=1"), /Invalid username/);
+  assert.equal(USERNAME_RE.test("sexy-riyaa43"), true);
+  assert.equal(USERNAME_RE.test("Sexy_Riya-43"), true);
 });
 
 test("filters: country is a hard filter, categories match tags (with a safe fallback), Show my Card is not repeated in the grid", () => {
@@ -314,6 +321,47 @@ test("Show my Card: strict lookup, username must match, only a public stream get
   assert.equal((await featuredModel({ setup })).state, "offline", "a missing status is treated as offline: text only");
 });
 
+test("Show my Card finds a hyphenated, mixed-case username and does not treat a hyphen as a minus", async () => {
+  const logs = [];
+  const log = { info: (...a) => logs.push(a) };
+  const setup = { show_card: true, card_username: "sexy-riyaa43" };
+  reply = jsonRes({ models: [fixture({ username: "Sexy-Riyaa43", status: "public", isNew: true })] });
+  const f = await featuredModel({ setup, log });
+  assert.equal(f.state, "online");
+  assert.equal(f.model.username, "Sexy-Riyaa43");
+  assert.match(f.model.imageUrl, /^https:/);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /modelsList=sexy%2Driyaa43&strict=1&limit=1/);
+  assert.equal(calls[0].url.includes("sexy-riyaa43"), false, "the raw hyphen must not appear in modelsList");
+  assert.equal(logs[0][0], "featured_lookup");
+  assert.deepEqual(logs[0][1].usernames, ["Sexy-Riyaa43"]);
+  assert.equal(logs[0][1].wanted, "sexy-riyaa43");
+  assert.equal(JSON.stringify(logs[0]).includes("token") || JSON.stringify(logs[0]).includes("Bearer"), false);
+
+  resetLiveModelsCache();
+  // Alternative payload shapes must still resolve (a single model object, userName, a room URL).
+  reply = jsonRes({ model: { userName: "https://stripchat.com/Sexy-Riyaa43", status: "public", popularSnapshotUrl: "https://static-cdn.strpst.com/popular/one.jpg" } });
+  const f2 = await featuredModel({ setup: { show_card: true, card_username: "sexy-riyaa43" } });
+  assert.equal(f2.state, "online");
+  assert.equal(f2.model.username, "Sexy-Riyaa43");
+
+  resetLiveModelsCache();
+  reply = jsonRes({ models: [fixture({ username: "SomeoneElse", status: "public" })] });
+  const miss = await featuredModel({ setup });
+  assert.equal(miss.state, "not_found");
+  assert.equal(miss.username, "sexy-riyaa43");
+});
+
+test("modelUsername and extractModels tolerate the shapes the Models API has used", () => {
+  assert.equal(modelUsername({ username: "sexy-riyaa43" }), "sexy-riyaa43");
+  assert.equal(modelUsername({ userName: "@Sexy-Riyaa43" }), "Sexy-Riyaa43");
+  assert.equal(modelUsername({ modelName: "https://go.example/path/Sexy-Riyaa43" }), "Sexy-Riyaa43");
+  assert.equal(modelUsername({ user: { username: "Mia_Rose" } }), "Mia_Rose");
+  assert.equal(modelUsername({ username: "bad name" }), "");
+  assert.deepEqual(extractModels({ model: { username: "sexy-riyaa43" } }).map((m) => m.username), ["sexy-riyaa43"]);
+  assert.equal(extractModels({ models: { username: "OnlyOne", status: "public" } })[0].username, "OnlyOne");
+});
+
 test("Live Cam Setup routes: per-admin, saved in settings, CSRF + session, validated, applied to /api/live-models", async () => {
   const e = env();
   assert.equal((await worker.fetch(req(SETUP_URL), e)).status, 401);
@@ -374,6 +422,13 @@ test("Live Cam Setup is its own Menu row with an icon tile, a page, and every co
   assert.match(appSrc, /api\("\/api\/live-models\/featured"\)/);
   assert.match(cssSrc, /\.lm-card\.lm-feat\{display:block;width:100%;height:220px/);
   assert.match(cssSrc, /\.lm-off\{/);
+  assert.match(cssSrc, /\.foot\{[^}]*text-align:center/);
+  assert.match(cssSrc, /\.lc-sub\{[^}]*text-align:center/);
+  assert.match(cssSrc, /\.lc-lead\{text-align:center\}/);
+  assert.match(cssSrc, /\.lm-empty,\.lm-err\{[^}]*text-align:center/);
+  assert.match(cssSrc, /\.lm-more\{display:flex;justify-content:center\}/);
+  assert.match(cssSrc, /\.lm-off\{[^}]*text-align:center/);
+  assert.match(appSrc, /class: "sub lc-lead"/);
   assert.equal(/go\.whitetrafsa\.com|STRIPCASH_USER_ID/.test(appSrc), false);
 });
 
